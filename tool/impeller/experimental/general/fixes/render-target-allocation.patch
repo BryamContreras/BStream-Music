@@ -1,0 +1,164 @@
+diff --git a/engine/src/flutter/impeller/entity/render_target_cache.cc b/engine/src/flutter/impeller/entity/render_target_cache.cc
+index 1f58107..6605ca0 100644
+--- a/engine/src/flutter/impeller/entity/render_target_cache.cc
++++ b/engine/src/flutter/impeller/entity/render_target_cache.cc
+@@ -9,2 +9,3 @@
+ #include "impeller/core/formats.h"
++#include "impeller/renderer/context.h"
+ #include "impeller/renderer/render_target.h"
+@@ -13,2 +14,47 @@ namespace impeller {
+ 
++namespace {
++bool MatchesTexture(const std::shared_ptr<Texture>& texture,
++                    StorageMode storage, PixelFormat format) {
++  if (!texture) {
++    return false;
++  }
++  const auto& desc = texture->GetTextureDescriptor();
++  return desc.storage_mode == storage && desc.format == format;
++}
++
++// Load, store and clear are pass operations. Only allocation properties need
++// to match before the previous attachment textures can be reused.
++bool MatchesAttachments(
++    const RenderTarget& target, const Capabilities& caps,
++    std::optional<PixelFormat> color_format, StorageMode color_storage,
++    std::optional<StorageMode> resolve_storage,
++    const std::optional<RenderTarget::AttachmentConfig>& stencil) {
++  const PixelFormat format =
++      color_format.value_or(caps.GetDefaultColorFormat());
++  const auto color = target.GetColorAttachment(0);
++  const bool implicit = resolve_storage && caps.SupportsImplicitResolvingMSAA();
++  if (!MatchesTexture(color.texture,
++                      implicit ? StorageMode::kDevicePrivate : color_storage,
++                      format)) {
++    return false;
++  }
++  if (resolve_storage &&
++      (implicit ? color.resolve_texture != color.texture
++                : color.resolve_texture == color.texture ||
++                      !MatchesTexture(color.resolve_texture, *resolve_storage,
++                                      format))) {
++    return false;
++  }
++  if (stencil) {
++    const auto depth = target.GetDepthAttachment();
++    const auto stencil_attachment = target.GetStencilAttachment();
++    return depth && stencil_attachment &&
++           depth->texture == stencil_attachment->texture &&
++           MatchesTexture(depth->texture, stencil->storage_mode,
++                          caps.GetDefaultDepthStencilFormat());
++  }
++  return true;
++}
++}  // namespace
++
+ RenderTargetCache::RenderTargetCache(std::shared_ptr<Allocator> allocator,
+@@ -95,3 +141,7 @@ RenderTarget RenderTargetCache::CreateOffscreen(
+       const RenderTargetConfig other_config = render_target_data.config;
+-      if (!render_target_data.used_this_frame && other_config == config) {
++      if (!render_target_data.used_this_frame && other_config == config &&
++          MatchesAttachments(render_target_data.render_target,
++                             *context.GetCapabilities(), target_pixel_format,
++                             color_attachment_config.storage_mode, std::nullopt,
++                             stencil_attachment_config)) {
+         render_target_data.used_this_frame = true;
+@@ -154,3 +204,8 @@ RenderTarget RenderTargetCache::CreateOffscreenMSAA(
+       const RenderTargetConfig other_config = render_target_data.config;
+-      if (!render_target_data.used_this_frame && other_config == config) {
++      if (!render_target_data.used_this_frame && other_config == config &&
++          MatchesAttachments(render_target_data.render_target,
++                             *context.GetCapabilities(), target_pixel_format,
++                             color_attachment_config.storage_mode,
++                             color_attachment_config.resolve_storage_mode,
++                             stencil_attachment_config)) {
+         render_target_data.used_this_frame = true;
+diff --git a/engine/src/flutter/impeller/entity/render_target_cache_unittests.cc b/engine/src/flutter/impeller/entity/render_target_cache_unittests.cc
+index 300acc0..29f19e5 100644
+--- a/engine/src/flutter/impeller/entity/render_target_cache_unittests.cc
++++ b/engine/src/flutter/impeller/entity/render_target_cache_unittests.cc
+@@ -46,3 +46,6 @@ class TestAllocator : public Allocator {
+     }
+-    return std::make_shared<MockTexture>(desc);
++    auto texture = std::make_shared<::testing::NiceMock<MockTexture>>(desc);
++    ON_CALL(*texture, IsValid()).WillByDefault(::testing::Return(true));
++    ON_CALL(*texture, GetSize()).WillByDefault(::testing::Return(desc.size));
++    return texture;
+   };
+@@ -164,2 +167,76 @@ TEST_P(RenderTargetCacheTest, CachedTextureGetsNewAttachmentConfig) {
+ 
++TEST_P(RenderTargetCacheTest, MatchesColorFormatAndStorageBeforeReuse) {
++  auto allocator = std::make_shared<TestAllocator>();
++  RenderTargetCache cache(allocator);
++  auto color = RenderTarget::kDefaultColorAttachmentConfig;
++  auto stencil = RenderTarget::kDefaultStencilAttachmentConfig;
++  auto frame = [&](PixelFormat format) {
++    cache.Start();
++    auto target =
++        cache.CreateOffscreen(*GetContext(), {12, 16}, 1, "cache", color,
++                              stencil, nullptr, nullptr, format);
++    cache.End();
++    return target;
++  };
++  auto first =
++      frame(PixelFormat::kR8G8B8A8UNormInt).GetColorAttachment(0).texture;
++  auto second =
++      frame(PixelFormat::kR16G16B16A16Float).GetColorAttachment(0).texture;
++  ASSERT_NE(first, second);
++  EXPECT_EQ(second->GetTextureDescriptor().format,
++            PixelFormat::kR16G16B16A16Float);
++  EXPECT_EQ(
++      first,
++      frame(PixelFormat::kR8G8B8A8UNormInt).GetColorAttachment(0).texture);
++  color.storage_mode = StorageMode::kHostVisible;
++  auto host = frame(PixelFormat::kR8G8B8A8UNormInt);
++  EXPECT_EQ(
++      host.GetColorAttachment(0).texture->GetTextureDescriptor().storage_mode,
++      StorageMode::kHostVisible);
++  stencil.storage_mode = StorageMode::kDevicePrivate;
++  auto private_depth =
++      frame(PixelFormat::kR8G8B8A8UNormInt).GetDepthAttachment();
++  ASSERT_TRUE(private_depth);
++  EXPECT_EQ(private_depth->texture->GetTextureDescriptor().storage_mode,
++            StorageMode::kDevicePrivate);
++}
++
++TEST_P(RenderTargetCacheTest, MatchesMultisampleAndResolveAllocations) {
++  auto allocator = std::make_shared<TestAllocator>();
++  RenderTargetCache cache(allocator);
++  auto color = RenderTarget::kDefaultColorAttachmentConfigMSAA;
++  auto frame = [&](PixelFormat format) {
++    cache.Start();
++    auto target = cache.CreateOffscreenMSAA(*GetContext(), {12, 16}, 1, "cache",
++                                            color, std::nullopt, nullptr,
++                                            nullptr, nullptr, format);
++    cache.End();
++    return target.GetColorAttachment(0);
++  };
++  auto first = frame(PixelFormat::kR8G8B8A8UNormInt);
++  auto second = frame(PixelFormat::kR16G16B16A16Float);
++  ASSERT_NE(first.texture, second.texture);
++  EXPECT_EQ(second.texture->GetTextureDescriptor().format,
++            PixelFormat::kR16G16B16A16Float);
++  EXPECT_EQ(first.texture, frame(PixelFormat::kR8G8B8A8UNormInt).texture);
++  color.resolve_storage_mode = StorageMode::kHostVisible;
++  auto new_resolve = frame(PixelFormat::kR8G8B8A8UNormInt);
++  if (!GetContext()->GetCapabilities()->SupportsImplicitResolvingMSAA()) {
++    EXPECT_NE(new_resolve.resolve_texture, first.resolve_texture);
++    EXPECT_EQ(new_resolve.resolve_texture->GetTextureDescriptor().storage_mode,
++              StorageMode::kHostVisible);
++  }
++  color.storage_mode = StorageMode::kHostVisible;
++  auto changed = frame(PixelFormat::kR8G8B8A8UNormInt);
++  if (GetContext()->GetCapabilities()->SupportsImplicitResolvingMSAA()) {
++    EXPECT_EQ(changed.texture, changed.resolve_texture);
++    EXPECT_EQ(changed.texture, first.texture);
++  } else {
++    EXPECT_EQ(changed.texture->GetTextureDescriptor().storage_mode,
++              StorageMode::kHostVisible);
++    EXPECT_EQ(changed.resolve_texture->GetTextureDescriptor().storage_mode,
++              StorageMode::kHostVisible);
++  }
++}
++
+ TEST_P(RenderTargetCacheTest, CreateWithEmptySize) {

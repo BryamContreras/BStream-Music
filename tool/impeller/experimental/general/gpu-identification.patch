@@ -1,0 +1,71 @@
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk.cc
+index 075829863408a1d10dafd35e915a22ff44f1eddc..fe63c782f7ca4b1f33fcc701a0342457f0f9cae8 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk.cc
+@@ -24,6 +24,8 @@ const std::unordered_map<std::string_view, AdrenoGPU> kAdrenoVersions = {
+     // be any android devices that use these GPUs.
+     {"X185", AdrenoGPU::kAdrenoX185},
+     {"X145", AdrenoGPU::kAdrenoX145},
++    // 800
++    {"830", AdrenoGPU::kAdreno830},
+     // 700
+     {"750", AdrenoGPU::kAdreno750},
+     {"740", AdrenoGPU::kAdreno740},
+@@ -156,6 +158,15 @@ PowerVRGPU GetPowerVRVersion(std::string_view version) {
+ }
+ 
+ MaliGPU GetMaliVersion(std::string_view version) {
++  constexpr std::string_view kImmortalis = "Immortalis-";
++  if (version.starts_with(kImmortalis)) {
++    const auto name = version.substr(kImmortalis.size());
++    const auto model = name.substr(0, name.find('-'));
++    if (model == "G715") return MaliGPU::kG715;
++    if (model == "G720") return MaliGPU::kG720;
++    if (model == "G925") return MaliGPU::kG925;
++    return MaliGPU::kUnknown;
++  }
+   // These names are usually Mali-VERSION or Mali-Version-EXTRA_CRAP.
+   auto dash_pos = version.find("Mali-");
+   if (dash_pos == std::string::npos) {
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk.h
+index 75115ed18bbb98c7b287239880de3fc843f7d0d2..28fca5cb5608f9bd3438d30272b5a53ae44a85cc 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk.h
+@@ -62,6 +62,8 @@ enum class AdrenoGPU {
+   kAdreno735,
+   kAdreno740,
+   kAdreno750,
++  // 800s
++  kAdreno830,
+   // X
+   kAdrenoX145,
+   kAdrenoX185,
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk_unittests.cc
+index 5bdf8ac8388e3857a58bd714fcba25feb434cb3b..0c90843033473c1f1858c559f6ffcc9b9e4fe8b8 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk_unittests.cc
+@@ -93,6 +93,7 @@ TEST(DriverInfoVKTest, CanBatchSubmitCommandBuffers) {
+ 
+   EXPECT_TRUE(CanBatchSubmitTest("Mali-G51", false));
+   EXPECT_TRUE(CanBatchSubmitTest("Adreno (TM) 750", true));
++  EXPECT_TRUE(CanBatchSubmitTest("Adreno (TM) 830", true));
+ }
+ 
+ bool CanUsePrimitiveRestartSubmitTest(std::string_view driver_name,
+@@ -156,10 +157,16 @@ TEST(DriverInfoVKTest, DriverParsingMali) {
+   EXPECT_EQ(GetMaliVersion("Mali-G51-MORE STUFF"), MaliGPU::kG51);
+   EXPECT_EQ(GetMaliVersion("Mali-G51"), MaliGPU::kG51);
+   EXPECT_EQ(GetMaliVersion("Mali-111111"), MaliGPU::kUnknown);
++  EXPECT_EQ(GetMaliVersion("Immortalis-G715"), MaliGPU::kG715);
++  EXPECT_EQ(GetMaliVersion("Immortalis-G720-MC12"), MaliGPU::kG720);
++  EXPECT_EQ(GetMaliVersion("Immortalis-G925"), MaliGPU::kG925);
++  EXPECT_EQ(GetMaliVersion("Immortalis-G9250"), MaliGPU::kUnknown);
+ }
+ 
+ TEST(DriverInfoVKTest, DriverParsingAdreno) {
+   EXPECT_EQ(GetAdrenoVersion("Adreno (TM) 540"), AdrenoGPU::kAdreno540);
++  EXPECT_EQ(GetAdrenoVersion("Adreno (TM) 830"), AdrenoGPU::kAdreno830);
++  EXPECT_EQ(GetAdrenoVersion("Adreno (TM) 8300"), AdrenoGPU::kUnknown);
+   EXPECT_EQ(GetAdrenoVersion("Foo Bar"), AdrenoGPU::kUnknown);
+ }
+ 

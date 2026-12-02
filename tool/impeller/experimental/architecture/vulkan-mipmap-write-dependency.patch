@@ -1,0 +1,13 @@
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/blit_pass_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/blit_pass_vk.cc
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/blit_pass_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/blit_pass_vk.cc
+@@ -421,7 +421,8 @@ bool BlitPassVK::OnGenerateMipmapCommand(std::shared_ptr<Texture> texture,
+       /*image=*/image,
+       /*src_access_mask=*/vk::AccessFlagBits::eTransferWrite |
+           vk::AccessFlagBits::eColorAttachmentWrite,
+-      /*dst_access_mask=*/vk::AccessFlagBits::eTransferRead,
++      /*dst_access_mask=*/vk::AccessFlagBits::eTransferRead |
++          vk::AccessFlagBits::eTransferWrite,
+       /*old_layout=*/src.GetLayout(),
+       /*new_layout=*/vk::ImageLayout::eTransferDstOptimal,
+       /*src_stage=*/vk::PipelineStageFlagBits::eTransfer |

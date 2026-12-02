@@ -1,0 +1,209 @@
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.cc
+index 1c29622..25bcf6d 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.cc
+@@ -29,12 +29,15 @@ struct PipelineLibraryVK::RenderPassCache {
+ 
+ SharedHandleVK<vk::RenderPass> PipelineLibraryVK::GetOrCreateRenderPass(
+     RenderPassBuilderVK builder,
+-    std::string_view label) {
++    std::string_view label,
++    const SharedHandleVK<vk::RenderPass>& recycled,
++    bool allow_sharing) {
+   auto& cache = *render_pass_cache_;
+   Lock lock(cache.mutex);
+   for (const auto& entry : cache.entries) {
+     if (builder == entry.description) {
+-      if (auto pass = entry.pass.lock()) {
++      if (auto pass = entry.pass.lock();
++          pass && (allow_sharing || pass == recycled)) {
+         return pass;
+       }
+     }
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.h
+index 08bf074..75146c1 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.h
+@@ -36,7 +36,9 @@ class PipelineLibraryVK final
+ 
+   SharedHandleVK<vk::RenderPass> GetOrCreateRenderPass(
+       RenderPassBuilderVK builder,
+-      std::string_view label);
++      std::string_view label,
++      const SharedHandleVK<vk::RenderPass>& recycled = nullptr,
++      bool allow_sharing = true);
+ 
+   const std::shared_ptr<PipelineCacheVK>& GetPSOCache() const;
+ 
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk_unittests.cc
+index 16a17a8..8f02af3 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk_unittests.cc
+@@ -43,6 +43,42 @@ TEST(RenderPassBuilder, ReusesOnlyIdenticalLiveDescriptionsInTheSameLibrary) {
+   EXPECT_TRUE(weak.expired());
+ }
+ 
++TEST(RenderPassBuilder, RecycledPassStillRequiresExactDescription) {
++  auto context = MockVulkanContextBuilder().Build();
++  auto& library = PipelineLibraryVK::Cast(*context->GetPipelineLibrary());
++  auto get = [&](LoadAction load, vk::ImageLayout layout,
++                 SharedHandleVK<vk::RenderPass> recycled,
++                 bool allow_sharing) {
++    RenderPassBuilderVK builder;
++    builder.SetColorAttachment(0, PixelFormat::kR8G8B8A8UNormInt,
++                               SampleCount::kCount1, load, StoreAction::kStore,
++                               layout);
++    return library.GetOrCreateRenderPass(std::move(builder), "test", recycled,
++                                        allow_sharing);
++  };
++  const auto shader_read = vk::ImageLayout::eShaderReadOnlyOptimal;
++  const auto general = vk::ImageLayout::eGeneral;
++  for (bool allow_sharing : {false, true}) {
++    auto clear = get(LoadAction::kClear, shader_read, nullptr, allow_sharing);
++    ASSERT_TRUE(clear);
++    // The initial layout is undefined for a clear; it does not affect
++    // equality. Debug naming should still allow this same-texture hit.
++    EXPECT_EQ(clear, get(LoadAction::kClear, general, clear, allow_sharing));
++    auto overwrite = get(LoadAction::kDontCare, general, clear, allow_sharing);
++    ASSERT_TRUE(overwrite);
++    EXPECT_NE(clear, overwrite);
++    auto next_clear =
++        get(LoadAction::kClear, shader_read, overwrite, allow_sharing);
++    ASSERT_TRUE(next_clear);
++    EXPECT_NE(next_clear, overwrite);
++    auto load = get(LoadAction::kLoad, shader_read, next_clear, allow_sharing);
++    ASSERT_TRUE(load);
++    EXPECT_NE(next_clear, load);
++    EXPECT_EQ(load, get(LoadAction::kLoad, shader_read, load, allow_sharing));
++    EXPECT_NE(load, get(LoadAction::kLoad, general, load, allow_sharing));
++  }
++}
++
+ TEST(RenderPassBuilder, CreatesRenderPassWithNoDepthStencil) {
+   RenderPassBuilderVK builder = RenderPassBuilderVK();
+   auto const context = MockVulkanContextBuilder().Build();
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
+index 64caf67..37e581a 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
+@@ -7,6 +7,7 @@
+ #include "impeller/core/formats.h"
+ #include "impeller/playground/playground_test.h"
+ #include "impeller/renderer/backend/vulkan/capabilities_vk.h"
++#include "impeller/renderer/backend/vulkan/command_buffer_vk.h"
+ #include "impeller/renderer/backend/vulkan/texture_vk.h"
+ #include "impeller/renderer/render_pass.h"
+ #include "impeller/renderer/render_target.h"
+@@ -48,6 +49,63 @@ TEST_P(RendererTest, SharesDescriptionsAcrossImagesUnlessNamingNativePasses) {
+   EXPECT_TRUE(GetContext()->GetCommandQueue()->Submit({buffer}).ok());
+ }
+ 
++TEST_P(RendererTest, ChangesRenderPassForNewActionsOnSameTexture) {
++  if (GetBackend() != PlaygroundBackend::kVulkan) {
++    GTEST_SKIP() << "Test only applies to Vulkan";
++  }
++  RenderTargetAllocator allocator(GetContext()->GetResourceAllocator());
++  auto target = allocator.CreateOffscreen(
++      *GetContext(), {64, 64}, 1, "test",
++      RenderTarget::kDefaultColorAttachmentConfig, std::nullopt);
++  ASSERT_TRUE(target.IsValid());
++  TextureVK& texture = TextureVK::Cast(*target.GetRenderTargetTexture());
++  auto buffer = GetContext()->CreateCommandBuffer();
++  ASSERT_TRUE(buffer);
++  auto record = [&](LoadAction action) {
++    auto attachment = target.GetColorAttachment(0);
++    attachment.load_action = action;
++    target.SetColorAttachment(attachment, 0);
++    auto pass = buffer->CreateRenderPass(target);
++    EXPECT_TRUE(pass);
++    if (pass) {
++      EXPECT_TRUE(pass->EncodeCommands());
++    }
++    return texture.GetCachedFrameData(SampleCount::kCount1);
++  };
++  auto clear = record(LoadAction::kClear);
++  ASSERT_TRUE(clear.render_pass);
++  ASSERT_TRUE(clear.framebuffer);
++  auto clear_hit = record(LoadAction::kClear);
++  EXPECT_EQ(clear.render_pass, clear_hit.render_pass);
++  EXPECT_EQ(clear.framebuffer, clear_hit.framebuffer);
++  auto overwrite = record(LoadAction::kDontCare);
++  EXPECT_NE(clear.render_pass, overwrite.render_pass);
++  EXPECT_EQ(clear.framebuffer, overwrite.framebuffer);
++  auto cleared_again = record(LoadAction::kClear);
++  EXPECT_NE(overwrite.render_pass, cleared_again.render_pass);
++  EXPECT_EQ(clear.framebuffer, cleared_again.framebuffer);
++  auto load = record(LoadAction::kLoad);
++  EXPECT_NE(cleared_again.render_pass, load.render_pass);
++  EXPECT_EQ(clear.framebuffer, load.framebuffer);
++  EXPECT_EQ(load.render_pass, record(LoadAction::kLoad).render_pass);
++
++  // An actual barrier changes the layout before another LOAD. A cached
++  // render pass describing SHADER_READ_ONLY can no longer be used.
++  BarrierVK barrier;
++  barrier.cmd_buffer = CommandBufferVK::Cast(*buffer).GetCommandBuffer();
++  barrier.new_layout = vk::ImageLayout::eGeneral;
++  barrier.src_stage = vk::PipelineStageFlagBits::eAllCommands;
++  barrier.src_access = vk::AccessFlagBits::eMemoryWrite;
++  barrier.dst_stage = vk::PipelineStageFlagBits::eColorAttachmentOutput;
++  barrier.dst_access = vk::AccessFlagBits::eColorAttachmentRead |
++                       vk::AccessFlagBits::eColorAttachmentWrite;
++  EXPECT_TRUE(texture.SetLayout(barrier));
++  auto load_general = record(LoadAction::kLoad);
++  EXPECT_NE(load.render_pass, load_general.render_pass);
++  EXPECT_EQ(clear.framebuffer, load_general.framebuffer);
++  EXPECT_TRUE(GetContext()->GetCommandQueue()->Submit({buffer}).ok());
++}
++
+ TEST_P(RendererTest, CachesRenderPassAndFramebuffer) {
+   if (GetBackend() != PlaygroundBackend::kVulkan) {
+     GTEST_SKIP() << "Test only applies to Vulkan";
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
+index d77ecd1..ed312a4 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
+@@ -99,10 +99,10 @@ SharedHandleVK<vk::RenderPass> RenderPassVK::CreateVKRenderPass(
+     const SharedHandleVK<vk::RenderPass>& recycled_renderpass,
+     const std::shared_ptr<CommandBufferVK>& command_buffer,
+     bool is_swapchain) const {
+-  if (recycled_renderpass != nullptr) {
+-    return recycled_renderpass;
+-  }
+-
++  // A cached framebuffer is compatible across changes of attachment
++  // load/store actions and layouts. Its render pass must still match the
++  // requested actions: a texture cached by a full-overwrite pass may be
++  // reused by a later pass that needs an actual clear.
+   RenderPassBuilderVK builder;
+   render_target_.IterateAllColorAttachments([&](size_t bind_point,
+                                                 const ColorAttachment&
+@@ -135,23 +135,16 @@ SharedHandleVK<vk::RenderPass> RenderPassVK::CreateVKRenderPass(
+     );
+   }
+ 
+-  // Framebuffer images and views belong to the per-texture cache. The
+-  // render-pass description can also be shared across independent images.
++  // Keep the validation-time naming behavior while also checking the
++  // full descriptor when the per-texture native object is recycled.
++  bool allow_sharing = true;
+ #ifdef IMPELLER_DEBUG
+   const auto& caps = CapabilitiesVK::Cast(*context.GetCapabilities());
+-  if (caps.AreValidationsEnabled()) {
+-    // OnSetLabel names the native object for each recording. Independent
+-    // textures may be recorded concurrently and must have separate names.
+-    auto pass = builder.Build(context.GetDevice());
+-    if (!pass) {
+-      return nullptr;
+-    }
+-    context.SetDebugName(pass.get(), debug_label_);
+-    return MakeSharedVK(std::move(pass));
+-  }
++  allow_sharing = !caps.AreValidationsEnabled();
+ #endif
+   return PipelineLibraryVK::Cast(*context.GetPipelineLibrary())
+-      .GetOrCreateRenderPass(std::move(builder), debug_label_);
++      .GetOrCreateRenderPass(std::move(builder), debug_label_,
++                             recycled_renderpass, allow_sharing);
+ }
+ 
+ RenderPassVK::RenderPassVK(const std::shared_ptr<const Context>& context,

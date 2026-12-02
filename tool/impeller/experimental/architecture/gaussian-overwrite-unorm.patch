@@ -1,0 +1,84 @@
+diff --git a/engine/src/flutter/impeller/entity/contents/filters/gaussian_blur_filter_contents.cc b/engine/src/flutter/impeller/entity/contents/filters/gaussian_blur_filter_contents.cc
+--- a/engine/src/flutter/impeller/entity/contents/filters/gaussian_blur_filter_contents.cc
++++ b/engine/src/flutter/impeller/entity/contents/filters/gaussian_blur_filter_contents.cc
+@@ -400,20 +400,37 @@
+   }
+ }
+ 
+-// Each private Gaussian pass draws a unit quad over its single-sample target.
+-// All fragments, including the transparent gutter, write their own color.
+-// Keep kSrc on these pipelines, including the horizontal pass that reuses the
+-// downsample target.
++// Only use the full-overwrite optimization on the verified linear UNORM
++// formats. Floating-point blending with a transparent destination can change
++// the sign of zero; retain the original Clear/SrcOver behavior there.
++constexpr bool CanOverwriteGaussian(PixelFormat format) {
++  return format == PixelFormat::kR8G8B8A8UNormInt ||
++         format == PixelFormat::kB8G8R8A8UNormInt;
++}
++
++static_assert(CanOverwriteGaussian(PixelFormat::kR8G8B8A8UNormInt));
++static_assert(CanOverwriteGaussian(PixelFormat::kB8G8R8A8UNormInt));
++static_assert(!CanOverwriteGaussian(PixelFormat::kR16G16B16A16Float));
++static_assert(!CanOverwriteGaussian(PixelFormat::kR32G32B32A32Float));
++static_assert(!CanOverwriteGaussian(PixelFormat::kR8G8B8A8UNormIntSRGB));
++static_assert(!CanOverwriteGaussian(PixelFormat::kB8G8R8A8UNormIntSRGB));
++
++// The private single-sample unit quad writes every pixel, including the
++// transparent gutter. Its target can also be reused by the horizontal pass.
+ fml::StatusOr<RenderTarget> MakeGaussianSubpass(
+     const ContentContext& renderer,
+     ISize size,
+     const std::shared_ptr<CommandBuffer>& command_buffer,
+     const ContentContext::SubpassCallback& callback) {
+-  auto color = RenderTarget::kDefaultColorAttachmentConfig;
+-  color.load_action = LoadAction::kDontCare;
+   auto target = renderer.GetRenderTargetCache()->CreateOffscreen(
+       *renderer.GetContext(), size, /*mip_count=*/1, "Gaussian Blur Filter",
+-      color, /*stencil_attachment_config=*/std::nullopt);
++      RenderTarget::kDefaultColorAttachmentConfig,
++      /*stencil_attachment_config=*/std::nullopt);
++  if (CanOverwriteGaussian(target.GetRenderTargetPixelFormat())) {
++    auto color = target.GetColorAttachment(0u);
++    color.load_action = LoadAction::kDontCare;
++    target.SetColorAttachment(color, 0u);
++  }
+   return renderer.MakeSubpass("Gaussian Blur Filter", target, command_buffer,
+                               callback);
+ }
+@@ -446,7 +463,10 @@
+ 
+           pass.SetCommandLabel("Gaussian blur downsample");
+           auto pipeline_options = OptionsFromPass(pass);
+-          pipeline_options.blend_mode = BlendMode::kSrc;
++          pipeline_options.blend_mode =
++              CanOverwriteGaussian(pipeline_options.color_attachment_pixel_format)
++                  ? BlendMode::kSrc
++                  : BlendMode::kSrcOver;
+           pipeline_options.primitive_type = PrimitiveType::kTriangleStrip;
+           pass.SetPipeline(renderer.GetTexturePipeline(pipeline_options));
+ 
+@@ -499,7 +519,10 @@
+ 
+           pass.SetCommandLabel("Gaussian blur downsample");
+           auto pipeline_options = OptionsFromPass(pass);
+-          pipeline_options.blend_mode = BlendMode::kSrc;
++          pipeline_options.blend_mode =
++              CanOverwriteGaussian(pipeline_options.color_attachment_pixel_format)
++                  ? BlendMode::kSrc
++                  : BlendMode::kSrcOver;
+           pipeline_options.primitive_type = PrimitiveType::kTriangleStrip;
+           if (pass_args.uv_bounds.has_value()) {
+             pass.SetPipeline(
+@@ -593,7 +616,10 @@
+         HostBuffer& data_host_buffer = renderer.GetTransientsDataBuffer();
+ 
+         ContentContextOptions options = OptionsFromPass(pass);
+-        options.blend_mode = BlendMode::kSrc;
++        options.blend_mode =
++            CanOverwriteGaussian(options.color_attachment_pixel_format)
++                ? BlendMode::kSrc
++                : BlendMode::kSrcOver;
+         options.primitive_type = PrimitiveType::kTriangleStrip;
+         pass.SetPipeline(renderer.GetGaussianBlurPipeline(options));
+ 

@@ -1,0 +1,37 @@
+diff --git a/engine/src/flutter/impeller/entity/contents/contents.h b/engine/src/flutter/impeller/entity/contents/contents.h
+--- a/engine/src/flutter/impeller/entity/contents/contents.h
++++ b/engine/src/flutter/impeller/entity/contents/contents.h
+@@ -89,6 +89,8 @@
+     int32_t mip_count = 1;
+     std::string_view label = "Snapshot";
+     int32_t coverage_expansion = 1;
++    // May be disabled for a private draw that cannot observe depth or stencil.
++    bool depth_stencil_enabled = true;
+   };
+ 
+   //----------------------------------------------------------------------------
+diff --git a/engine/src/flutter/impeller/entity/contents/contents.cc b/engine/src/flutter/impeller/entity/contents/contents.cc
+--- a/engine/src/flutter/impeller/entity/contents/contents.cc
++++ b/engine/src/flutter/impeller/entity/contents/contents.cc
+@@ -93,7 +93,7 @@
+             entity.GetTransform());
+         return contents.Render(renderer, sub_entity, pass);
+       },
+-      options.msaa_enabled, /*depth_stencil_enabled=*/true,
++      options.msaa_enabled, options.depth_stencil_enabled,
+       std::min(options.mip_count,
+                static_cast<int32_t>(subpass_size.MipCount())));
+ 
+diff --git a/engine/src/flutter/impeller/entity/contents/filters/runtime_effect_filter_contents.cc b/engine/src/flutter/impeller/entity/contents/filters/runtime_effect_filter_contents.cc
+--- a/engine/src/flutter/impeller/entity/contents/filters/runtime_effect_filter_contents.cc
++++ b/engine/src/flutter/impeller/entity/contents/filters/runtime_effect_filter_contents.cc
+@@ -118,7 +118,8 @@
+       // In order to maintain precise coordinates in the fragment shader we need
+       // to eliminate the padding typically given to RenderToSnapshot results.
+       input_snapshot = anonymous_contents->RenderToSnapshot(
+-          renderer, entity, {.coverage_expansion = 0});
++          renderer, entity,
++          {.coverage_expansion = 0, .depth_stencil_enabled = false});
+       if (!input_snapshot.has_value()) {
+         return std::nullopt;
+       }

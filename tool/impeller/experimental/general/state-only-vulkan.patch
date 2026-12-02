@@ -1,0 +1,86 @@
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
+index d5c9ab71fcb945409867bc7b86a81568ee7e94c8..00f7b699233490fda609055d0d1f6b246a3b0cbe 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
+@@ -273,6 +273,7 @@ RenderPassVK::RenderPassVK(const std::shared_ptr<const Context>& context,
+           .setOffset(vk::Offset2D(sc.GetX(), sc.GetY()))
+           .setExtent(vk::Extent2D(sc.GetWidth(), sc.GetHeight()));
+   command_buffer_vk_.setScissor(0, 1, &scissor);
++  current_scissor_ = sc;
+ 
+   // Set the initial stencil reference.
+   command_buffer_vk_.setStencilReference(vk::StencilFaceFlagBits::eFrontAndBack,
+@@ -415,6 +416,10 @@ void RenderPassVK::SetViewport(Viewport viewport) {
+ 
+ // |RenderPass|
+ void RenderPassVK::SetScissor(IRect32 scissor) {
++  if (current_scissor_ == scissor) {
++    return;
++  }
++  current_scissor_ = scissor;
+   vk::Rect2D scissor_vk =
+       vk::Rect2D()
+           .setOffset(vk::Offset2D(scissor.GetX(), scissor.GetY()))
+@@ -546,8 +551,12 @@ fml::Status RenderPassVK::Draw() {
+   }
+   const auto descriptor_set = descriptor_result.value();
+   const auto pipeline_layout = pipeline_vk.GetPipelineLayout();
+-  command_buffer_vk_.bindPipeline(vk::PipelineBindPoint::eGraphics,
+-                                  pipeline_vk.GetPipeline());
++  // Compare the final VkPipeline, including immutable sampler variants.
++  const auto pipeline = pipeline_vk.GetPipeline();
++  if (bound_graphics_pipeline_ != pipeline) {
++    command_buffer_vk_.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline);
++    bound_graphics_pipeline_ = pipeline;
++  }
+ 
+   for (auto i = 0u; i < descriptor_write_offset_; i++) {
+     write_workspace_[i].dstSet = descriptor_set;
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.h
+index 53352951daf4df966a29df26586ec1679d906dc3..8bddf6d33ad837c6d93b5674187ce23e81eeabf8 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.h
+@@ -34,6 +34,8 @@ class RenderPassVK final : public RenderPass {
+   vk::CommandBuffer command_buffer_vk_;
+   std::shared_ptr<Texture> color_image_vk_;
+   std::shared_ptr<Texture> resolve_image_vk_;
++  vk::Pipeline bound_graphics_pipeline_;
++  IRect32 current_scissor_;
+   uint32_t current_stencil_ = 0;
+ 
+   // Per-command state.
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk_unittests.cc
+index b2e73a6072be99a9810f7d9adf6995be728ec87f..26045b70c36f2ce07ff14bfd7680f7769a5d2295 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk_unittests.cc
+@@ -50,6 +50,30 @@ TEST(RenderPassVK, DoesNotRedundantlySetStencil) {
+             2);
+ }
+ 
++TEST(RenderPassVK, RepeatedScissorIsScopedToOnePass) {
++  auto context = MockVulkanContextBuilder().Build();
++  RenderTargetAllocator allocator(context->GetResourceAllocator());
++  auto target = allocator.CreateOffscreenMSAA(*context, {20, 20}, 1);
++  const auto calls = GetMockVulkanFunctions(context->GetDevice());
++  const auto count = [&]() {
++    return std::count(calls->begin(), calls->end(), "vkCmdSetScissor");
++  };
++  const auto initial = count();
++  for (int i = 0; i < 2; i++) {
++    auto buffer = context->CreateCommandBuffer();
++    auto pass = buffer->CreateRenderPass(target);
++    ASSERT_TRUE(pass);
++    auto full = IRect32::MakeXYWH(0, 0, 20, 20);
++    auto inner = IRect32::MakeXYWH(2, 1, 5, 8);
++    pass->SetScissor(full);
++    pass->SetScissor(inner);
++    pass->SetScissor(inner);
++    pass->SetScissor(full);
++    EXPECT_EQ(count() - initial, 3 * (i + 1));
++    ASSERT_TRUE(pass->EncodeCommands());
++  }
++}
++
+ // Regression guard for the bug where `RenderPassVK::SetViewport` silently
+ // dropped the user's X and Y offsets and the depth range, only honoring
+ // width and height.

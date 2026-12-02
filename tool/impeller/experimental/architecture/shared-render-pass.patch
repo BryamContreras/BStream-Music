@@ -1,0 +1,281 @@
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.cc
+index 95b3351..1c29622 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.cc
+@@ -13,16 +13,55 @@
+ #include "impeller/renderer/backend/vulkan/context_vk.h"
+ #include "impeller/renderer/backend/vulkan/formats_vk.h"
+ #include "impeller/renderer/backend/vulkan/pipeline_vk.h"
++#include "impeller/renderer/backend/vulkan/render_pass_builder_vk.h"
+ #include "impeller/renderer/backend/vulkan/shader_function_vk.h"
+ 
+ namespace impeller {
+ 
++struct PipelineLibraryVK::RenderPassCache {
++  struct Entry {
++    RenderPassBuilderVK description;
++    std::weak_ptr<SharedObjectVKT<vk::RenderPass>> pass;
++  };
++  Mutex mutex;
++  std::vector<Entry> entries IPLR_GUARDED_BY(mutex);
++};
++
++SharedHandleVK<vk::RenderPass> PipelineLibraryVK::GetOrCreateRenderPass(
++    RenderPassBuilderVK builder,
++    std::string_view label) {
++  auto& cache = *render_pass_cache_;
++  Lock lock(cache.mutex);
++  for (const auto& entry : cache.entries) {
++    if (builder == entry.description) {
++      if (auto pass = entry.pass.lock()) {
++        return pass;
++      }
++    }
++  }
++  std::erase_if(cache.entries,
++                [](const auto& entry) { return entry.pass.expired(); });
++  auto device = device_holder_.lock();
++  if (!device) {
++    return nullptr;
++  }
++  auto pass = builder.Build(device->GetDevice());
++  if (!pass) {
++    return nullptr;
++  }
++  ContextVK::SetDebugName(device->GetDevice(), pass.get(), label);
++  auto shared = MakeSharedVK(std::move(pass));
++  cache.entries.push_back({std::move(builder), shared});
++  return shared;
++}
++
+ PipelineLibraryVK::PipelineLibraryVK(
+     const std::shared_ptr<DeviceHolderVK>& device_holder,
+     std::shared_ptr<const Capabilities> caps,
+     fml::UniqueFD cache_directory,
+     std::shared_ptr<fml::ConcurrentTaskRunner> worker_task_runner)
+-    : device_holder_(device_holder),
++    : render_pass_cache_(std::make_unique<RenderPassCache>()),
++      device_holder_(device_holder),
+       pso_cache_(std::make_shared<PipelineCacheVK>(std::move(caps),
+                                                    device_holder,
+                                                    std::move(cache_directory))),
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.h
+index 3ead3c7..08bf074 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/pipeline_library_vk.h
+@@ -14,6 +14,7 @@
+ #include "impeller/renderer/backend/vulkan/compute_pipeline_vk.h"
+ #include "impeller/renderer/backend/vulkan/pipeline_cache_vk.h"
+ #include "impeller/renderer/backend/vulkan/pipeline_vk.h"
++#include "impeller/renderer/backend/vulkan/shared_object_vk.h"
+ #include "impeller/renderer/backend/vulkan/vk.h"
+ #include "impeller/renderer/pipeline.h"
+ #include "impeller/renderer/pipeline_compile_queue.h"
+@@ -22,6 +23,7 @@
+ namespace impeller {
+ 
+ class ContextVK;
++class RenderPassBuilderVK;
+ 
+ class PipelineLibraryVK final
+     : public PipelineLibrary,
+@@ -32,6 +34,10 @@ class PipelineLibraryVK final
+ 
+   void DidAcquireSurfaceFrame();
+ 
++  SharedHandleVK<vk::RenderPass> GetOrCreateRenderPass(
++      RenderPassBuilderVK builder,
++      std::string_view label);
++
+   const std::shared_ptr<PipelineCacheVK>& GetPSOCache() const;
+ 
+   const std::shared_ptr<fml::ConcurrentTaskRunner>& GetWorkerTaskRunner() const;
+@@ -39,6 +45,8 @@ class PipelineLibraryVK final
+  private:
+   friend ContextVK;
+ 
++  struct RenderPassCache;
++  std::unique_ptr<RenderPassCache> render_pass_cache_;
+   std::weak_ptr<DeviceHolderVK> device_holder_;
+   std::shared_ptr<PipelineCacheVK> pso_cache_;
+   std::shared_ptr<fml::ConcurrentTaskRunner> worker_task_runner_;
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk.h
+index 6021f32..9d9450d 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk.h
+@@ -28,6 +28,13 @@ class RenderPassBuilderVK {
+ 
+   RenderPassBuilderVK& operator=(const RenderPassBuilderVK&) = delete;
+ 
++  RenderPassBuilderVK(RenderPassBuilderVK&&) = default;
++  RenderPassBuilderVK& operator=(RenderPassBuilderVK&&) = default;
++
++  // All subpass references are derived from these attachment descriptions
++  // and binding indices. The dependency list is fixed by Build().
++  bool operator==(const RenderPassBuilderVK&) const = default;
++
+   RenderPassBuilderVK& SetColorAttachment(
+       size_t index,
+       PixelFormat format,
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk_unittests.cc
+index ff248a8..16a17a8 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk_unittests.cc
+@@ -5,6 +5,7 @@
+ #include "flutter/testing/testing.h"  // IWYU pragma: keep
+ #include "gtest/gtest.h"
+ #include "impeller/core/formats.h"
++#include "impeller/renderer/backend/vulkan/pipeline_library_vk.h"
+ #include "impeller/renderer/backend/vulkan/render_pass_builder_vk.h"
+ #include "impeller/renderer/backend/vulkan/test/mock_vulkan.h"
+ #include "vulkan/vulkan_enums.hpp"
+@@ -12,6 +13,36 @@
+ namespace impeller {
+ namespace testing {
+ 
++TEST(RenderPassBuilder, ReusesOnlyIdenticalLiveDescriptionsInTheSameLibrary) {
++  auto context = MockVulkanContextBuilder().Build();
++  auto& library = PipelineLibraryVK::Cast(*context->GetPipelineLibrary());
++  auto make = [](LoadAction load, vk::ImageLayout layout, size_t index) {
++    RenderPassBuilderVK builder;
++    builder.SetColorAttachment(index, PixelFormat::kR8G8B8A8UNormInt,
++                               SampleCount::kCount1, load, StoreAction::kStore,
++                               layout);
++    return builder;
++  };
++  auto layout = vk::ImageLayout::eShaderReadOnlyOptimal;
++  auto get = [&](LoadAction load, vk::ImageLayout initial_layout) {
++    return library.GetOrCreateRenderPass(make(load, initial_layout, 0), "test");
++  };
++  auto pass = get(LoadAction::kLoad, layout);
++  ASSERT_TRUE(pass);
++  EXPECT_EQ(pass, get(LoadAction::kLoad, layout));
++  EXPECT_NE(pass, get(LoadAction::kLoad, vk::ImageLayout::eGeneral));
++  EXPECT_NE(pass, get(LoadAction::kClear, layout));
++  EXPECT_FALSE(make(LoadAction::kLoad, layout, 0) ==
++               make(LoadAction::kLoad, layout, 1));
++  auto another = MockVulkanContextBuilder().Build();
++  auto& second = PipelineLibraryVK::Cast(*another->GetPipelineLibrary());
++  EXPECT_NE(pass, second.GetOrCreateRenderPass(make(LoadAction::kLoad, layout, 0),
++                                               "test"));
++  std::weak_ptr<SharedObjectVKT<vk::RenderPass>> weak = pass;
++  pass.reset();
++  EXPECT_TRUE(weak.expired());
++}
++
+ TEST(RenderPassBuilder, CreatesRenderPassWithNoDepthStencil) {
+   RenderPassBuilderVK builder = RenderPassBuilderVK();
+   auto const context = MockVulkanContextBuilder().Build();
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
+index 92e6b40..64caf67 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
+@@ -6,6 +6,7 @@
+ #include "gtest/gtest.h"
+ #include "impeller/core/formats.h"
+ #include "impeller/playground/playground_test.h"
++#include "impeller/renderer/backend/vulkan/capabilities_vk.h"
+ #include "impeller/renderer/backend/vulkan/texture_vk.h"
+ #include "impeller/renderer/render_pass.h"
+ #include "impeller/renderer/render_target.h"
+@@ -15,6 +16,38 @@ namespace testing {
+ 
+ using RendererTest = PlaygroundTest;
+ 
++TEST_P(RendererTest, SharesDescriptionsAcrossImagesUnlessNamingNativePasses) {
++  if (GetBackend() != PlaygroundBackend::kVulkan) {
++    GTEST_SKIP() << "Test only applies to Vulkan";
++  }
++  RenderTargetAllocator allocator(GetContext()->GetResourceAllocator());
++  auto first = allocator.CreateOffscreen(*GetContext(), {64, 64}, 1);
++  auto second = allocator.CreateOffscreen(*GetContext(), {96, 96}, 1);
++  auto buffer = GetContext()->CreateCommandBuffer();
++  auto a = buffer->CreateRenderPass(first);
++  ASSERT_TRUE(a);
++  a->SetLabel("first target");
++  ASSERT_TRUE(a->EncodeCommands());
++  auto b = buffer->CreateRenderPass(second);
++  ASSERT_TRUE(b);
++  b->SetLabel("second target");
++  ASSERT_TRUE(b->EncodeCommands());
++  auto first_data = TextureVK::Cast(*first.GetRenderTargetTexture())
++                        .GetCachedFrameData(SampleCount::kCount1);
++  auto second_data = TextureVK::Cast(*second.GetRenderTargetTexture())
++                         .GetCachedFrameData(SampleCount::kCount1);
++  ASSERT_TRUE(first_data.render_pass);
++  ASSERT_TRUE(second_data.render_pass);
++  EXPECT_NE(first_data.framebuffer, second_data.framebuffer);
++  bool separate_names = false;
++#ifdef IMPELLER_DEBUG
++  const auto& caps = CapabilitiesVK::Cast(*GetContext()->GetCapabilities());
++  separate_names = caps.AreValidationsEnabled();
++#endif
++  EXPECT_EQ(first_data.render_pass != second_data.render_pass, separate_names);
++  EXPECT_TRUE(GetContext()->GetCommandQueue()->Submit({buffer}).ok());
++}
++
+ TEST_P(RendererTest, CachesRenderPassAndFramebuffer) {
+   if (GetBackend() != PlaygroundBackend::kVulkan) {
+     GTEST_SKIP() << "Test only applies to Vulkan";
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
+index 00f7b69..d77ecd1 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
+@@ -15,10 +15,12 @@
+ #include "impeller/core/texture.h"
+ #include "impeller/core/vertex_buffer.h"
+ #include "impeller/renderer/backend/vulkan/barrier_vk.h"
++#include "impeller/renderer/backend/vulkan/capabilities_vk.h"
+ #include "impeller/renderer/backend/vulkan/command_buffer_vk.h"
+ #include "impeller/renderer/backend/vulkan/context_vk.h"
+ #include "impeller/renderer/backend/vulkan/device_buffer_vk.h"
+ #include "impeller/renderer/backend/vulkan/formats_vk.h"
++#include "impeller/renderer/backend/vulkan/pipeline_library_vk.h"
+ #include "impeller/renderer/backend/vulkan/pipeline_vk.h"
+ #include "impeller/renderer/backend/vulkan/render_pass_builder_vk.h"
+ #include "impeller/renderer/backend/vulkan/sampler_vk.h"
+@@ -133,16 +135,23 @@ SharedHandleVK<vk::RenderPass> RenderPassVK::CreateVKRenderPass(
+     );
+   }
+ 
+-  auto pass = builder.Build(context.GetDevice());
+-
+-  if (!pass) {
+-    VALIDATION_LOG << "Failed to create render pass for framebuffer.";
+-    return {};
++  // Framebuffer images and views belong to the per-texture cache. The
++  // render-pass description can also be shared across independent images.
++#ifdef IMPELLER_DEBUG
++  const auto& caps = CapabilitiesVK::Cast(*context.GetCapabilities());
++  if (caps.AreValidationsEnabled()) {
++    // OnSetLabel names the native object for each recording. Independent
++    // textures may be recorded concurrently and must have separate names.
++    auto pass = builder.Build(context.GetDevice());
++    if (!pass) {
++      return nullptr;
++    }
++    context.SetDebugName(pass.get(), debug_label_);
++    return MakeSharedVK(std::move(pass));
+   }
+-
+-  context.SetDebugName(pass.get(), debug_label_.c_str());
+-
+-  return MakeSharedVK(std::move(pass));
++#endif
++  return PipelineLibraryVK::Cast(*context.GetPipelineLibrary())
++      .GetOrCreateRenderPass(std::move(builder), debug_label_);
+ }
+ 
+ RenderPassVK::RenderPassVK(const std::shared_ptr<const Context>& context,
+@@ -290,7 +299,10 @@ bool RenderPassVK::IsValid() const {
+ 
+ void RenderPassVK::OnSetLabel(std::string_view label) {
+ #ifdef IMPELLER_DEBUG
+-  ContextVK::Cast(*context_).SetDebugName(render_pass_->Get(), label.data());
++  const auto& caps = CapabilitiesVK::Cast(*context_->GetCapabilities());
++  if (caps.AreValidationsEnabled()) {
++    ContextVK::Cast(*context_).SetDebugName(render_pass_->Get(), label.data());
++  }
+ #endif  // IMPELLER_DEBUG
+ }
+ 

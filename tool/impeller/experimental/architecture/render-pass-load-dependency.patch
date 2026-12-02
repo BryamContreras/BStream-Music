@@ -1,0 +1,15 @@
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk.cc
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_builder_vk.cc
+@@ -201,7 +201,10 @@ vk::UniqueRenderPass RenderPassBuilderVK::Build(
+   deps[0].srcAccessMask = vk::AccessFlagBits::eShaderRead |
+                           vk::AccessFlagBits::eColorAttachmentWrite;
+   deps[0].dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput;
+-  deps[0].dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite;
++  // LOAD reads prior color contents during the attachment operation.
++  // Keep the same dependency for compatible render passes.
++  deps[0].dstAccessMask = vk::AccessFlagBits::eColorAttachmentRead |
++                         vk::AccessFlagBits::eColorAttachmentWrite;
+   if (depth_stencil_.has_value()) {
+     const auto tests = vk::PipelineStageFlagBits::eEarlyFragmentTests |
+                        vk::PipelineStageFlagBits::eLateFragmentTests;

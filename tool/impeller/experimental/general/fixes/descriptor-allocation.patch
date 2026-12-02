@@ -1,0 +1,167 @@
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/descriptor_pool_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/descriptor_pool_vk.cc
+index 4417896..e10fe9a 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/descriptor_pool_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/descriptor_pool_vk.cc
+@@ -70,7 +70,10 @@ fml::StatusOr<vk::DescriptorSet> DescriptorPoolVK::AllocateDescriptorSets(
+   }
+ 
+   if (pools_.empty()) {
+-    CreateNewPool(context_vk);
++    auto status = CreateNewPool(context_vk);
++    if (!status.ok()) {
++      return status;
++    }
+   }
+ 
+   vk::DescriptorSetAllocateInfo set_info;
+@@ -82,19 +85,21 @@ fml::StatusOr<vk::DescriptorSet> DescriptorPoolVK::AllocateDescriptorSets(
+   auto result = context_vk.GetDevice().allocateDescriptorSets(&set_info, &set);
+   if (result == vk::Result::eErrorOutOfPoolMemory) {
+     // If the pool ran out of memory, we need to create a new pool.
+-    CreateNewPool(context_vk);
++    auto status = CreateNewPool(context_vk);
++    if (!status.ok()) {
++      return status;
++    }
+     set_info.setDescriptorPool(pools_.back().get());
+     result = context_vk.GetDevice().allocateDescriptorSets(&set_info, &set);
+   }
+-  auto lookup_result =
+-      descriptor_sets_.try_emplace(pipeline_key, DescriptorCache{});
+-  lookup_result.first->second.used.push_back(set);
+-
+   if (result != vk::Result::eSuccess) {
+     VALIDATION_LOG << "Could not allocate descriptor sets: "
+                    << vk::to_string(result);
+     return fml::Status(fml::StatusCode::kUnknown, "");
+   }
++  auto lookup_result =
++      descriptor_sets_.try_emplace(pipeline_key, DescriptorCache{});
++  lookup_result.first->second.used.push_back(set);
+   return set;
+ }
+ 
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/descriptor_pool_vk_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/descriptor_pool_vk_unittests.cc
+index 843c2a6..26debc3 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/descriptor_pool_vk_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/descriptor_pool_vk_unittests.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "flutter/testing/testing.h"  // IWYU pragma: keep.
++#include "impeller/base/validation.h"
+ #include "impeller/renderer/backend/vulkan/command_buffer_vk.h"
+ #include "impeller/renderer/backend/vulkan/descriptor_pool_vk.h"
+ #include "impeller/renderer/backend/vulkan/test/mock_vulkan.h"
+@@ -22,6 +23,45 @@ TEST(DescriptorPoolRecyclerVKTest, GetDescriptorPoolRecyclerCreatesNewPools) {
+   context->Shutdown();
+ }
+ 
++TEST(DescriptorPoolRecyclerVKTest,
++     RecoversFromFailedPoolAndOverflowPoolCreation) {
++  ScopedValidationDisable quiet;
++  auto context = MockVulkanContextBuilder().Build();
++  DescriptorPoolVK pool(context);
++  const auto calls = GetMockVulkanFunctions(context->GetDevice());
++  auto allocations = [&] {
++    return std::count(calls->begin(), calls->end(), "vkAllocateDescriptorSets");
++  };
++  const auto initial = allocations();
++  SetNextDescriptorResults(VK_ERROR_OUT_OF_DEVICE_MEMORY, VK_SUCCESS);
++  EXPECT_FALSE(pool.AllocateDescriptorSets({}, 0, *context).ok());
++  EXPECT_EQ(allocations(), initial);
++  ASSERT_TRUE(pool.AllocateDescriptorSets({}, 0, *context).ok());
++  SetNextDescriptorResults(VK_ERROR_OUT_OF_DEVICE_MEMORY,
++                           VK_ERROR_OUT_OF_POOL_MEMORY);
++  EXPECT_FALSE(pool.AllocateDescriptorSets({}, 1, *context).ok());
++  EXPECT_EQ(allocations(), initial + 2);
++  EXPECT_TRUE(pool.AllocateDescriptorSets({}, 1, *context).ok());
++}
++
++TEST(DescriptorPoolRecyclerVKTest, DoesNotRecycleFailedDescriptorSet) {
++  ScopedValidationDisable quiet;
++  auto context = MockVulkanContextBuilder().Build();
++  {
++    DescriptorPoolVK pool(context);
++    SetNextDescriptorResults(VK_SUCCESS, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++    EXPECT_FALSE(pool.AllocateDescriptorSets({}, 0, *context).ok());
++  }
++  auto pool = context->GetDescriptorPoolRecycler()->GetDescriptorPool();
++  const auto calls = GetMockVulkanFunctions(context->GetDevice());
++  auto count =
++      std::count(calls->begin(), calls->end(), "vkAllocateDescriptorSets");
++  EXPECT_TRUE(pool->AllocateDescriptorSets({}, 0, *context).ok());
++  EXPECT_EQ(
++      std::count(calls->begin(), calls->end(), "vkAllocateDescriptorSets"),
++      count + 1);
++}
++
+ TEST(DescriptorPoolRecyclerVKTest, ReclaimMakesDescriptorPoolAvailable) {
+   std::shared_ptr<ContextVK> context = MockVulkanContextBuilder().Build();
+ 
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/test/mock_vulkan.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/test/mock_vulkan.cc
+index a707ca5..a16b332 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/test/mock_vulkan.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/test/mock_vulkan.cc
+@@ -145,6 +145,8 @@ struct MockVulkanState {
+   // When > 0, the next vkCreateImage for a fixed-rate-compressed image returns
+   // VK_ERROR_COMPRESSION_EXHAUSTED_EXT and decrements (models PowerVR).
+   int compression_exhausted_create_image_failures = 0;
++  VkResult next_descriptor_pool_result = VK_SUCCESS;
++  VkResult next_descriptor_set_result = VK_SUCCESS;
+ };
+ 
+ class MockVulkanStatePtr {
+@@ -804,9 +806,14 @@ VkResult vkCreateDescriptorPool(VkDevice device,
+                                 const VkAllocationCallbacks* pAllocator,
+                                 VkDescriptorPool* pDescriptorPool) {
+   MockDevice* mock_device = reinterpret_cast<MockDevice*>(device);
++  mock_device->AddCalledFunction("vkCreateDescriptorPool");
++  const VkResult result = g_mock_vulkan_state->next_descriptor_pool_result;
++  g_mock_vulkan_state->next_descriptor_pool_result = VK_SUCCESS;
++  if (result != VK_SUCCESS) {
++    return result;
++  }
+   *pDescriptorPool =
+       reinterpret_cast<VkDescriptorPool>(new MockDescriptorPool());
+-  mock_device->AddCalledFunction("vkCreateDescriptorPool");
+   return VK_SUCCESS;
+ }
+ 
+@@ -832,7 +839,9 @@ VkResult vkAllocateDescriptorSets(
+     VkDescriptorSet* pDescriptorSets) {
+   MockDevice* mock_device = reinterpret_cast<MockDevice*>(device);
+   mock_device->AddCalledFunction("vkAllocateDescriptorSets");
+-  return VK_SUCCESS;
++  const VkResult result = g_mock_vulkan_state->next_descriptor_set_result;
++  g_mock_vulkan_state->next_descriptor_set_result = VK_SUCCESS;
++  return result;
+ }
+ 
+ VkResult vkGetPhysicalDeviceSurfaceFormatsKHR(
+@@ -1217,6 +1226,11 @@ std::shared_ptr<std::vector<std::string>> GetMockVulkanFunctions(
+   return mock_device->GetCalledFunctions();
+ }
+ 
++void SetNextDescriptorResults(VkResult create_pool, VkResult allocate_set) {
++  g_mock_vulkan_state->next_descriptor_pool_result = create_pool;
++  g_mock_vulkan_state->next_descriptor_set_result = allocate_set;
++}
++
+ void SetSwapchainImageSize(ISize size) {
+   currentImageSize = size;
+ }
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/test/mock_vulkan.h b/engine/src/flutter/impeller/renderer/backend/vulkan/test/mock_vulkan.h
+index af0d045..9bd29db 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/test/mock_vulkan.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/test/mock_vulkan.h
+@@ -168,6 +168,9 @@ class MockVulkanContextBuilder {
+ /// @brief Override the image size returned by all swapchain images.
+ void SetSwapchainImageSize(ISize size);
+ 
++// Each injected result is consumed by the corresponding next driver call.
++void SetNextDescriptorResults(VkResult create_pool, VkResult allocate_set);
++
+ std::vector<VkImageMemoryBarrier>& GetImageMemoryBarriers(
+     VkCommandBuffer buffer);
+ 

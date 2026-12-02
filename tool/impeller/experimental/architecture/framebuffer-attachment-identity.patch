@@ -1,0 +1,230 @@
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
+index 37e581a..a1cc8d2 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_cache_unittests.cc
+@@ -144,6 +144,45 @@ TEST_P(RendererTest, CachesRenderPassAndFramebuffer) {
+   EXPECT_TRUE(GetContext()->GetCommandQueue()->Submit({buffer_2}).ok());
+ }
+ 
++TEST_P(RendererTest, CachedFramebufferRequiresCurrentAttachmentViews) {
++  if (GetBackend() != PlaygroundBackend::kVulkan) {
++    GTEST_SKIP() << "Vulkan-specific cache.";
++  }
++  RenderTargetAllocator allocator(GetContext()->GetResourceAllocator());
++  auto target = allocator.CreateOffscreenMSAA(*GetContext(), {51, 37}, 1);
++  auto other = allocator.CreateOffscreenMSAA(*GetContext(), {51, 37}, 1);
++  ASSERT_TRUE(target.IsValid() && other.IsValid());
++  auto color = target.GetColorAttachment(0);
++  auto& resolve = TextureVK::Cast(*color.resolve_texture);
++  auto record = [&]() {
++    auto buffer = GetContext()->CreateCommandBuffer();
++    auto pass = buffer->CreateRenderPass(target);
++    EXPECT_TRUE(pass && pass->EncodeCommands());
++    EXPECT_TRUE(GetContext()->GetCommandQueue()->Submit({buffer}).ok());
++    return resolve.GetCachedFrameData(SampleCount::kCount4).framebuffer;
++  };
++  auto first = record();
++  ASSERT_TRUE(first);
++  EXPECT_EQ(first, record());
++  // Acquisition can wrap the same native texture source more than once.
++  auto source = TextureVK::Cast(*color.texture).GetTextureSource();
++  color.texture = std::make_shared<TextureVK>(
++      GetContext(), std::const_pointer_cast<TextureSourceVK>(source));
++  target.SetColorAttachment(color, 0);
++  EXPECT_EQ(first, record());
++  color.texture = other.GetColorAttachment(0).texture;
++  target.SetColorAttachment(color, 0);
++  auto changed_color = record();
++  ASSERT_TRUE(changed_color);
++  EXPECT_NE(first, changed_color);
++  target.SetDepthAttachment(other.GetDepthAttachment());
++  target.SetStencilAttachment(other.GetStencilAttachment());
++  auto changed_depth = record();
++  ASSERT_TRUE(changed_depth);
++  EXPECT_NE(changed_color, changed_depth);
++  EXPECT_EQ(changed_depth, record());
++}
++
+ TEST_P(RendererTest, CachesRenderPassAndFramebufferNonMSAA) {
+   if (GetBackend() != PlaygroundBackend::kVulkan) {
+     GTEST_SKIP() << "Test only applies to Vulkan";
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
+index ed312a4..a6ffc80 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.cc
+@@ -29,6 +29,20 @@
+ 
+ namespace impeller {
+ 
++// The framebuffer keeps native views, while the command buffer retains the
++// actual textures. Weak ownership here avoids keeping its own resolve alive.
++struct FramebufferAttachmentsVK {
++  enum class Role { kColor, kResolve, kDepth, kStencil, kDepthStencil };
++  struct Entry {
++    std::weak_ptr<const TextureSourceVK> owner;
++    vk::ImageView view;
++    size_t index;
++    Role role;
++  };
++  ISize size;
++  std::vector<Entry> entries;
++};
++
+ // Warning: if any of the constant values or layouts are changed in the
+ // framebuffer fetch shader, then this input binding may need to be
+ // manually changed.
+@@ -189,9 +203,7 @@ RenderPassVK::RenderPassVK(const std::shared_ptr<const Context>& context,
+     return;
+   }
+ 
+-  auto framebuffer = (frame_data.framebuffer == nullptr)
+-                         ? CreateVKFramebuffer(vk_context, *render_pass_)
+-                         : frame_data.framebuffer;
++  auto framebuffer = CreateVKFramebuffer(vk_context, *render_pass_, frame_data);
+   if (!framebuffer) {
+     VALIDATION_LOG << "Could not create framebuffer.";
+     is_valid_ = false;
+@@ -301,7 +313,8 @@ void RenderPassVK::OnSetLabel(std::string_view label) {
+ 
+ SharedHandleVK<vk::Framebuffer> RenderPassVK::CreateVKFramebuffer(
+     const ContextVK& context,
+-    const vk::RenderPass& pass) const {
++    const vk::RenderPass& pass,
++    FramebufferAndRenderPass& cached) const {
+   vk::FramebufferCreateInfo fb_info;
+ 
+   fb_info.renderPass = pass;
+@@ -311,37 +324,56 @@ SharedHandleVK<vk::Framebuffer> RenderPassVK::CreateVKFramebuffer(
+   fb_info.height = target_size.height;
+   fb_info.layers = 1u;
+ 
++  using Role = FramebufferAttachmentsVK::Role;
+   std::array<vk::ImageView, kMaxAttachments> attachments;
++  struct Binding {
++    const TextureVK* texture;
++    size_t index;
++    Role role;
++  };
++  std::array<Binding, kMaxAttachments> bindings;
+   size_t count = 0;
+-
+-  // This bit must be consistent to ensure compatibility with the pass created
+-  // earlier. Follow this order: Color attachments, then depth-stencil, then
+-  // stencil.
++  const auto& old = cached.attachments;
++  bool matches = cached.framebuffer && old && old->size == target_size;
++  auto add = [&](const std::shared_ptr<Texture>& texture, uint32_t mip,
++                 uint32_t slice, size_t index, Role role) {
++    const auto& texture_vk = TextureVK::Cast(*texture);
++    auto view = texture_vk.GetRenderTargetView(mip, slice);
++    bindings[count] = {&texture_vk, index, role};
++    attachments[count] = view;
++    if (matches) {
++      matches = count < old->entries.size();
++      if (matches) {
++        const auto& entry = old->entries[count];
++        // owner_before identifies the control block even after the previous
++        // image is destroyed and a driver recycles its numeric view handle.
++        auto source = texture_vk.GetTextureSource();
++        matches = entry.view == view && entry.index == index &&
++                  entry.role == role && !entry.owner.owner_before(source) &&
++                  !source.owner_before(entry.owner);
++      }
++    }
++    count++;
++  };
+   render_target_.IterateAllColorAttachments(
+-      [&attachments, &count](size_t index,
+-                             const ColorAttachment& attachment) -> bool {
+-        // The bind point doesn't matter here since that information is present
+-        // in the render pass.
+-        attachments[count++] =
+-            TextureVK::Cast(*attachment.texture)
+-                .GetRenderTargetView(attachment.mip_level, attachment.slice);
++      [&](size_t index, const ColorAttachment& attachment) -> bool {
++        add(attachment.texture, attachment.mip_level, attachment.slice, index,
++            Role::kColor);
+         if (attachment.resolve_texture) {
+-          // The resolve texture resolves into its own base level/layer.
+-          attachments[count++] = TextureVK::Cast(*attachment.resolve_texture)
+-                                     .GetRenderTargetView();
++          add(attachment.resolve_texture, 0, 0, index, Role::kResolve);
+         }
+         return true;
+       });
+-
+-  if (auto depth = render_target_.GetDepthAttachment(); depth.has_value()) {
+-    attachments[count++] =
+-        TextureVK::Cast(*depth->texture)
+-            .GetRenderTargetView(depth->mip_level, depth->slice);
+-  } else if (auto stencil = render_target_.GetStencilAttachment();
+-             stencil.has_value()) {
+-    attachments[count++] =
+-        TextureVK::Cast(*stencil->texture)
+-            .GetRenderTargetView(stencil->mip_level, stencil->slice);
++  const auto& depth = render_target_.GetDepthAttachment();
++  const auto& stencil = render_target_.GetStencilAttachment();
++  if (depth) {
++    add(depth->texture, depth->mip_level, depth->slice, 0,
++        stencil ? Role::kDepthStencil : Role::kDepth);
++  } else if (stencil) {
++    add(stencil->texture, stencil->mip_level, stencil->slice, 0, Role::kStencil);
++  }
++  if (matches && count == old->entries.size()) {
++    return cached.framebuffer;
+   }
+ 
+   fb_info.setPAttachments(attachments.data());
+@@ -355,6 +387,14 @@ SharedHandleVK<vk::Framebuffer> RenderPassVK::CreateVKFramebuffer(
+     return {};
+   }
+ 
++  auto key = std::make_shared<FramebufferAttachmentsVK>();
++  key->size = target_size;
++  key->entries.reserve(count);
++  for (size_t i = 0; i < count; i++) {
++    key->entries.push_back({bindings[i].texture->GetTextureSource(),
++                            attachments[i], bindings[i].index, bindings[i].role});
++  }
++  cached.attachments = std::move(key);
+   return MakeSharedVK(std::move(framebuffer));
+ }
+ 
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.h
+index 8bddf6d..b9c1db0 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/render_pass_vk.h
+@@ -17,6 +17,7 @@ namespace impeller {
+ 
+ class CommandBufferVK;
+ class SamplerVK;
++struct FramebufferAndRenderPass;
+ 
+ class RenderPassVK final : public RenderPass {
+  public:
+@@ -142,7 +143,8 @@ class RenderPassVK final : public RenderPass {
+ 
+   SharedHandleVK<vk::Framebuffer> CreateVKFramebuffer(
+       const ContextVK& context,
+-      const vk::RenderPass& pass) const;
++      const vk::RenderPass& pass,
++      FramebufferAndRenderPass& cached) const;
+ 
+   RenderPassVK(const RenderPassVK&) = delete;
+ 
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/texture_source_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/texture_source_vk.h
+index 3d53dfe..13c53fe 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/texture_source_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/texture_source_vk.h
+@@ -20,8 +20,11 @@
+ namespace impeller {
+ 
+ // These methods should only be used by render_pass_vk.h
++struct FramebufferAttachmentsVK;
++
+ struct FramebufferAndRenderPass {
+   SharedHandleVK<vk::Framebuffer> framebuffer = nullptr;
++  std::shared_ptr<const FramebufferAttachmentsVK> attachments;
+   SharedHandleVK<vk::RenderPass> render_pass = nullptr;
+ };
+ 

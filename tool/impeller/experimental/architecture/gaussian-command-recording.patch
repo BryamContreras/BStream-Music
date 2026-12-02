@@ -1,0 +1,191 @@
+diff --git a/engine/src/flutter/impeller/entity/contents/filters/gaussian_blur_filter_contents.cc b/engine/src/flutter/impeller/entity/contents/filters/gaussian_blur_filter_contents.cc
+index a2de2193..1553c011 100644
+--- a/engine/src/flutter/impeller/entity/contents/filters/gaussian_blur_filter_contents.cc
++++ b/engine/src/flutter/impeller/entity/contents/filters/gaussian_blur_filter_contents.cc
+@@ -861,14 +861,10 @@ std::optional<Entity> GaussianBlurFilterContents::RenderFilter(
+     return result;
+   }
+ 
+-  // Note: The code below uses three different command buffers when it would be
+-  // possible to combine the operations into a single buffer. From testing and
+-  // user bug reports (see https://github.com/flutter/flutter/issues/154046 ),
+-  // this sometimes causes deviceLost errors on older Adreno devices. Breaking
+-  // the work up into three different command buffers seems to prevent this
+-  // crash.
+-  std::shared_ptr<CommandBuffer> command_buffer_1 =
+-      renderer.GetContext()->CreateCommandBuffer();
++  const auto context = renderer.GetContext();
++  const bool combine_commands =
++      renderer.GetDeviceCapabilities().SupportsCombinedGaussianBlurCommandBuffer();
++  auto command_buffer_1 = context->CreateCommandBuffer();
+   if (!command_buffer_1) {
+     return std::nullopt;
+   }
+@@ -890,8 +886,8 @@ std::optional<Entity> GaussianBlurFilterContents::RenderFilter(
+ 
+   Quad blur_uvs = {Point(0, 0), Point(1, 0), Point(0, 1), Point(1, 1)};
+ 
+-  std::shared_ptr<CommandBuffer> command_buffer_2 =
+-      renderer.GetContext()->CreateCommandBuffer();
++  auto command_buffer_2 =
++      combine_commands ? command_buffer_1 : context->CreateCommandBuffer();
+   if (!command_buffer_2) {
+     return std::nullopt;
+   }
+@@ -914,8 +910,8 @@ std::optional<Entity> GaussianBlurFilterContents::RenderFilter(
+     return std::nullopt;
+   }
+ 
+-  std::shared_ptr<CommandBuffer> command_buffer_3 =
+-      renderer.GetContext()->CreateCommandBuffer();
++  auto command_buffer_3 =
++      combine_commands ? command_buffer_1 : context->CreateCommandBuffer();
+   if (!command_buffer_3) {
+     return std::nullopt;
+   }
+@@ -944,12 +940,12 @@ std::optional<Entity> GaussianBlurFilterContents::RenderFilter(
+     return std::nullopt;
+   }
+ 
+-  if (!(renderer.GetContext()->EnqueueCommandBuffer(
+-            std::move(command_buffer_1)) &&
+-        renderer.GetContext()->EnqueueCommandBuffer(
+-            std::move(command_buffer_2)) &&
+-        renderer.GetContext()->EnqueueCommandBuffer(
+-            std::move(command_buffer_3)))) {
++  if (!context->EnqueueCommandBuffer(std::move(command_buffer_1))) {
++    return std::nullopt;
++  }
++  if (!combine_commands &&
++      !(context->EnqueueCommandBuffer(std::move(command_buffer_2)) &&
++        context->EnqueueCommandBuffer(std::move(command_buffer_3)))) {
+     return std::nullopt;
+   }
+ 
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/capabilities_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/capabilities_vk.cc
+index 2820d6e7..48390f00 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/capabilities_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/capabilities_vk.cc
+@@ -890,7 +890,13 @@ uint32_t CapabilitiesVK::GetMaxSamplerAnisotropy() const {
+   return max_sampler_anisotropy_;
+ }
+ 
++bool CapabilitiesVK::SupportsCombinedGaussianBlurCommandBuffer() const {
++  return supports_combined_gaussian_blur_command_buffer_;
++}
++
+ void CapabilitiesVK::ApplyWorkarounds(const WorkaroundsVK& workarounds) {
++  supports_combined_gaussian_blur_command_buffer_ =
++      !workarounds.split_gaussian_blur_command_buffers;
+   has_primitive_restart_ = !workarounds.slow_primitive_restart_performance;
+   has_framebuffer_fetch_ = !workarounds.input_attachment_self_dependency_broken;
+ }
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/capabilities_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/capabilities_vk.h
+index 96b57c07..3161776e 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/capabilities_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/capabilities_vk.h
+@@ -251,6 +251,9 @@ class CapabilitiesVK final : public Capabilities,
+   // |Capabilities|
+   bool SupportsCompute() const override;
+ 
++  // |Capabilities|
++  bool SupportsCombinedGaussianBlurCommandBuffer() const override;
++
+   // |Capabilities|
+   bool SupportsComputeSubgroups() const override;
+ 
+@@ -355,6 +358,7 @@ class CapabilitiesVK final : public Capabilities,
+   vk::PhysicalDeviceProperties device_properties_;
+   size_t minimum_uniform_alignment_ = 256;
+   size_t minimum_storage_alignment_ = 256;
++  bool supports_combined_gaussian_blur_command_buffer_ = false;
+   bool supports_compute_subgroups_ = false;
+   bool supports_device_transient_textures_ = false;
+   bool supports_texture_fixed_rate_compression_ = false;
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk_unittests.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk_unittests.cc
+index 0c908430..e694a6e4 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk_unittests.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/driver_info_vk_unittests.cc
+@@ -96,6 +96,32 @@ TEST(DriverInfoVKTest, CanBatchSubmitCommandBuffers) {
+   EXPECT_TRUE(CanBatchSubmitTest("Adreno (TM) 830", true));
+ }
+ 
++TEST(DriverInfoVKTest, CombinedGaussianBlurPreservesDriverWorkarounds) {
++  const auto can_combine = [](uint32_t vendor, VkPhysicalDeviceType type,
++                              std::string_view name) {
++    const auto context =
++        MockVulkanContextBuilder()
++            .SetPhysicalPropertiesCallback(
++                [&](VkPhysicalDevice, VkPhysicalDeviceProperties* props) {
++                  props->vendorID = vendor;
++                  props->deviceType = type;
++                  name.copy(props->deviceName, name.size());
++                  props->deviceName[name.size()] = '\0';
++                })
++            .Build();
++    return context->GetCapabilities()->SupportsCombinedGaussianBlurCommandBuffer();
++  };
++  constexpr auto integrated = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
++  constexpr auto cpu = VK_PHYSICAL_DEVICE_TYPE_CPU;
++  EXPECT_TRUE(can_combine(0x168C, integrated, "Adreno (TM) 830"));
++  EXPECT_FALSE(can_combine(0x168C, integrated, "Adreno (TM) 660"));
++  EXPECT_FALSE(can_combine(0x168C, integrated, "Adreno (TM) 8300"));
++  EXPECT_FALSE(can_combine(0x13B5, integrated, "Adreno (TM) 830"));
++  EXPECT_TRUE(can_combine(VK_VENDOR_ID_MESA, cpu, "llvmpipe (LLVM 19)"));
++  EXPECT_FALSE(can_combine(VK_VENDOR_ID_MESA, integrated, "llvmpipe (LLVM 19)"));
++  EXPECT_FALSE(can_combine(VK_VENDOR_ID_MESA, cpu, "another CPU driver"));
++}
++
+ bool CanUsePrimitiveRestartSubmitTest(std::string_view driver_name,
+                                       bool qc = true) {
+   auto const context =
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.cc b/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.cc
+index a2908707..c4e7b2f3 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.cc
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.cc
+@@ -13,6 +13,13 @@ WorkaroundsVK GetWorkaroundsFromDriverInfo(DriverInfoVK& driver_info) {
+   const auto& adreno_gpu = driver_info.GetAdrenoGPUInfo();
+   const auto& powervr_gpu = driver_info.GetPowerVRGPUInfo();
+ 
++  const bool is_lavapipe =
++      driver_info.GetVendor() == VendorVK::kMesa &&
++      driver_info.GetDeviceType() == DeviceTypeVK::kCPU &&
++      driver_info.GetDriverName().starts_with("llvmpipe (");
++  workarounds.split_gaussian_blur_command_buffers =
++      adreno_gpu != AdrenoGPU::kAdreno830 && !is_lavapipe;
++
+   if (adreno_gpu.has_value()) {
+     workarounds.slow_primitive_restart_performance = true;
+     workarounds.broken_mipmap_generation = true;
+diff --git a/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.h b/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.h
+index 4c35cbae..98b7d8db 100644
+--- a/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.h
++++ b/engine/src/flutter/impeller/renderer/backend/vulkan/workarounds_vk.h
+@@ -23,6 +23,11 @@ struct WorkaroundsVK {
+   /// be logically combined.
+   bool batch_submit_command_buffer_timeout = false;
+ 
++  /// Recording dependent Gaussian passes in one command buffer resulted in
++  /// device loss on older Adrenos (flutter/flutter#154046). Retain separate
++  /// command buffers on drivers outside the experiment.
++  bool split_gaussian_blur_command_buffers = true;
++
+   /// On older 600 Series Adreno the input attachment / self dependency
+   /// cycle for programmable blending is broken.
+   ///
+diff --git a/engine/src/flutter/impeller/renderer/capabilities.h b/engine/src/flutter/impeller/renderer/capabilities.h
+index 2c290911..74b0a17e 100644
+--- a/engine/src/flutter/impeller/renderer/capabilities.h
++++ b/engine/src/flutter/impeller/renderer/capabilities.h
+@@ -52,6 +52,11 @@ class Capabilities {
+   ///         ```
+   virtual bool SupportsFramebufferFetch() const = 0;
+ 
++  /// Whether this backend can record dependent Gaussian blur passes together.
++  virtual bool SupportsCombinedGaussianBlurCommandBuffer() const {
++    return false;
++  }
++
+   /// @brief  Whether the context backend supports `ComputePass`.
+   virtual bool SupportsCompute() const = 0;
+ 

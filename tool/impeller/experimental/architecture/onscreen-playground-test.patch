@@ -1,0 +1,59 @@
+diff --git a/engine/src/flutter/impeller/playground/switches.h b/engine/src/flutter/impeller/playground/switches.h
+--- a/engine/src/flutter/impeller/playground/switches.h
++++ b/engine/src/flutter/impeller/playground/switches.h
+@@ -15,6 +15,8 @@
+ 
+ struct PlaygroundSwitches {
+   bool enable_playground = false;
++  // Exercise a single final onscreen submission without a second ImGui draw.
++  bool scene_only = false;
+   // If specified, the playgrounds will render for at least the duration
+   // specified in the timeout. If the timeout is zero, exactly one frame will be
+   // rendered in the playground.
+diff --git a/engine/src/flutter/impeller/playground/switches.cc b/engine/src/flutter/impeller/playground/switches.cc
+--- a/engine/src/flutter/impeller/playground/switches.cc
++++ b/engine/src/flutter/impeller/playground/switches.cc
+@@ -14,6 +14,7 @@
+ 
+ PlaygroundSwitches::PlaygroundSwitches(const fml::CommandLine& args) {
+   enable_playground = args.HasOption("enable_playground");
++  scene_only = args.HasOption("playground_scene_only");
+   std::string timeout_str;
+   if (args.GetOptionValue("playground_timeout_ms", &timeout_str)) {
+     timeout = std::chrono::milliseconds(atoi(timeout_str.c_str()));
+diff --git a/engine/src/flutter/impeller/display_list/aiks_playground.cc b/engine/src/flutter/impeller/display_list/aiks_playground.cc
+--- a/engine/src/flutter/impeller/display_list/aiks_playground.cc
++++ b/engine/src/flutter/impeller/display_list/aiks_playground.cc
+@@ -48,7 +48,7 @@
+   }
+ 
+   return Playground::OpenPlaygroundHere(
+-      [&renderer, &callback](RenderTarget& render_target) -> bool {
++      [this, &renderer, &callback](RenderTarget& render_target) -> bool {
+         return RenderToTarget(
+             renderer.GetContentContext(),  //
+             render_target,                 //
+@@ -56,7 +56,7 @@
+             Rect::MakeWH(render_target.GetRenderTargetSize().width,
+                          render_target.GetRenderTargetSize().height),  //
+             /*reset_host_buffer=*/true,                                //
+-            /*is_onscreen=*/false);
++            /*is_onscreen=*/GetSwitches().scene_only);
+       });
+ }
+ 
+diff --git a/engine/src/flutter/impeller/playground/playground.cc b/engine/src/flutter/impeller/playground/playground.cc
+--- a/engine/src/flutter/impeller/playground/playground.cc
++++ b/engine/src/flutter/impeller/playground/playground.cc
+@@ -364,8 +364,9 @@
+     bool result = render_callback(render_target);
+     ImGui::Render();
+ 
+-    // Render ImGui overlay.
+-    {
++    // The production renderer submits the final onscreen buffer with the
++    // acquisition semaphore. A second direct write is inappropriate there.
++    if (!switches_.scene_only) {
+       auto buffer = context->CreateCommandBuffer();
+       if (!buffer) {
+         VALIDATION_LOG << "Could not create command buffer.";

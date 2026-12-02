@@ -1,0 +1,52 @@
+diff --git a/engine/src/flutter/impeller/entity/contents/conical_gradient_contents.h b/engine/src/flutter/impeller/entity/contents/conical_gradient_contents.h
+index b6d5ce497c38f6d766be7063f791e483100ab1f3..8abd4238dd5b0771e9f76e7d37572a9e4bae84d9 100644
+--- a/engine/src/flutter/impeller/entity/contents/conical_gradient_contents.h
++++ b/engine/src/flutter/impeller/entity/contents/conical_gradient_contents.h
+@@ -63,7 +63,7 @@ class ConicalGradientContents final : public ColorSourceContents {
+   Scalar radius_ = 0.0f;
+   std::vector<Color> colors_;
+   std::vector<Scalar> stops_;
+-  Entity::TileMode tile_mode_;
++  Entity::TileMode tile_mode_ = Entity::TileMode::kClamp;
+   Color decal_border_color_ = Color::BlackTransparent();
+   std::optional<Point> focus_;
+   Scalar focus_radius_ = 0.0f;
+diff --git a/engine/src/flutter/impeller/entity/contents/linear_gradient_contents.h b/engine/src/flutter/impeller/entity/contents/linear_gradient_contents.h
+index 16456fa73ca799c22d2c5c92b37af19da3339a61..a6fbd1f1a4d3dcb30b7b64fd0ea12cf42840aed3 100644
+--- a/engine/src/flutter/impeller/entity/contents/linear_gradient_contents.h
++++ b/engine/src/flutter/impeller/entity/contents/linear_gradient_contents.h
+@@ -70,7 +70,7 @@ class LinearGradientContents final : public ColorSourceContents {
+   Point end_point_;
+   std::vector<Color> colors_;
+   std::vector<Scalar> stops_;
+-  Entity::TileMode tile_mode_;
++  Entity::TileMode tile_mode_ = Entity::TileMode::kClamp;
+   Color decal_border_color_ = Color::BlackTransparent();
+ 
+   LinearGradientContents(const LinearGradientContents&) = delete;
+diff --git a/engine/src/flutter/impeller/entity/contents/radial_gradient_contents.h b/engine/src/flutter/impeller/entity/contents/radial_gradient_contents.h
+index c9070eb6afcfb9546cd969fc2b0eac68c91bb383..c3efff187cede524fde35a43242c2f381f347012 100644
+--- a/engine/src/flutter/impeller/entity/contents/radial_gradient_contents.h
++++ b/engine/src/flutter/impeller/entity/contents/radial_gradient_contents.h
+@@ -64,7 +64,7 @@ class RadialGradientContents final : public ColorSourceContents {
+   Scalar radius_;
+   std::vector<Color> colors_;
+   std::vector<Scalar> stops_;
+-  Entity::TileMode tile_mode_;
++  Entity::TileMode tile_mode_ = Entity::TileMode::kClamp;
+   Color decal_border_color_ = Color::BlackTransparent();
+ 
+   RadialGradientContents(const RadialGradientContents&) = delete;
+diff --git a/engine/src/flutter/impeller/entity/contents/sweep_gradient_contents.h b/engine/src/flutter/impeller/entity/contents/sweep_gradient_contents.h
+index a5cbc95f1fa9af714a36e293d9492f792c1706a0..3519714ce78681069d586cd3ab73f849b840e322 100644
+--- a/engine/src/flutter/impeller/entity/contents/sweep_gradient_contents.h
++++ b/engine/src/flutter/impeller/entity/contents/sweep_gradient_contents.h
+@@ -66,7 +66,7 @@ class SweepGradientContents final : public ColorSourceContents {
+   Scalar scale_;
+   std::vector<Color> colors_;
+   std::vector<Scalar> stops_;
+-  Entity::TileMode tile_mode_;
++  Entity::TileMode tile_mode_ = Entity::TileMode::kClamp;
+   Color decal_border_color_ = Color::BlackTransparent();
+ 
+   SweepGradientContents(const SweepGradientContents&) = delete;

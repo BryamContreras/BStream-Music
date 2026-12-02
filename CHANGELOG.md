@@ -28,7 +28,7 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
-## 1.3.1+131 — 2026-11-12
+## 1.3.1+132 — 2026-11-12
 
 ### Added
 
