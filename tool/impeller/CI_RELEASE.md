@@ -1,34 +1,46 @@
-# Android distribution engine
+﻿# Android distribution engine
 
-The Android job in `.github/workflows/desktop-builds.yml` builds the
-`gaussian-overwrite-unorm-four` Release ARM64 engine from the pinned
-Flutter 3.47.9 source (framework `c197ca5199e9ee5661e865596c9c07294dfab51c`,
-engine artifact revision `89c39edfdfae2949f6806e4a315c0c08522238b7`).
-Only the release stack's required source patches are distributed here;
-other locally investigated variants are not part of the release.
+The Android job in `.github/workflows/desktop-builds.yml` consumes the
+published [Flutter 3.47.9-custom.1 Android Release](https://github.com/BryamContreras/flutter/releases/tag/v3.47.9-custom.1),
+commit `493313b446d90dc1ed8c35331d1f444ecdac09b0`. It preserves
+`gaussian-overwrite-unorm-four` and the Release backend selector.
+The Flutter framework and Dart SDK remain official and pinned to Flutter
+3.47.9 (framework `c197ca5199e9ee5661e865596c9c07294dfab51c`,
+engine artifact revision `89c39edfdfae2949f6806e4a315c0c08522238b7`,
+Dart 3.13.7).
 
-The native build is isolated and cached under the exact source-patch,
-toolchain and variant identity. The app build replaces only the ARM64
-Flutter Maven dependency through `create_engine_maven.py`. ARMv7 and
-x86_64 retain the pinned official engines, and Universal ARM includes
-both ARM architectures. The verifier checks the actual native ELF
-payloads in every signed APK, not only the Gradle dependency graph.
+CI verifies the archive against a pinned SHA-256, checks all package files
+and the manifest, and installs the package's Gradle init script only for
+the Android build. It substitutes the exact Release embedding and native
+engines for **all three ABIs**: ARMv7, ARM64, x86_64. Universal ARM includes
+both custom ARM engines. The APK verifier compares the actual native ELF
+payload against the approved Release JAR for each ABI and checks the
+application-level Impeller backend metadata in the merged APK manifest.
+It fails closed if any ABI uses a different engine. No native engine
+rebuild is needed on every Actions run.
+
+The app manifest prefers `io.flutter.embedding.android.ImpellerBackend=opengles`.
+The custom engine uses Impeller OpenGL ES where supported and retains its
+normal Vulkan fallback if the preferred backend cannot initialize. It
+does not disable Impeller or change the graphical quality. Debug/Profile
+continue using the pinned official SDK artifacts; desktop and iOS builds
+are unaffected.
 
 ## Distribution compatibility
 
 The original `com.bstream.bstream_music` application ID and the four
 existing `BSTREAM_ANDROID_*` signing secrets are unchanged.
-The public v1.2.9 APK and the verified 1.3.1 Actions APK set establish
+The public v1.2.9 APK plus the verified 1.3.1 Actions APKs establish
 the certificate SHA-256 trust anchor. Release builds stop before APK
-artifact upload if the signature, version, ABI or native engine
-verification fails. The build never creates signing keys.
+artifact upload if signature, version, ABI, engine bytes or backend
+preference verification fails. The build never creates signing keys.
 
 All Android APKs use a single versionCode = numeric pubspec build
 number + 4000, rather than individually adding Flutter split-ABI
-offsets. With build number 132 this produces 4132, greater than the
-highest previously distributed code (4131). Increase the pubspec build
-number for every subsequent distribution. The latest published release
-is also checked against the candidate.
+offsets. With build number 133 this produces 4133, greater than the
+highest previously distributed code (4132). Increase the pubspec
+build number for every subsequent distribution. The latest published
+release and retained CI predecessors are also checked against the candidate.
 
 Before uploading the APKs, CI checks an actual x86_64 in-place upgrade
 in a disposable Google APIs emulator, comparing UID, first-install time

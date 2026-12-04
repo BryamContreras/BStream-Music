@@ -22,16 +22,13 @@ env:
   FLUTTER_VERSION: "3.47.9"
   FLUTTER_FRAMEWORK_REVISION: c197ca5199e9ee5661e865596c9c07294dfab51c
   FLUTTER_ENGINE_REVISION: 89c39edfdfae2949f6806e4a315c0c08522238b7
-  IMPELLER_VARIANT: gaussian-overwrite-unorm-four
-  DEPOT_TOOLS_REVISION: 35958655b1e171aec866a7615d22a99a737091d1
+  FLUTTER_CUSTOM_ENGINE_TAG: v3.47.9-custom.1
+  FLUTTER_CUSTOM_ENGINE_COMMIT: 493313b446d90dc1ed8c35331d1f444ecdac09b0
+  FLUTTER_CUSTOM_ENGINE_ZIP_SHA256: 48d1a511c382314419a0ca475b60826541f28ce9fe5bdc183cf5577264370233
   ANDROID_APPLICATION_ID: com.bstream.bstream_music
   ANDROID_RELEASE_CERT_SHA256: 06158a12c60b7e0a15e98b965020065bc9881b84fa499af26e1d44ec14d78822
-  # Max code of the last distributed CI APK set (1.3.1+131).
-  ANDROID_PREVIOUS_VERSION_CODE: "4131"
-  # Stripped official Flutter 3.47.9 engines, independently verified against
-  # the signed 1.3.1 CI APKs and the pinned NDK llvm-strip output.
-  ANDROID_STOCK_ARMV7_SHA256: d96888c4a096874f949ff71fa490c54f38398462a19e28c7caccbb166cda7c5b
-  ANDROID_STOCK_X64_SHA256: cdc3311b5dd2bce3bbf4b5c64d294aa936c2153012965b426862b91e14f1db3b
+  # Max code of the last distributed CI APK set (1.3.1+132).
+  ANDROID_PREVIOUS_VERSION_CODE: "4132"
 
 jobs:
   quality:
@@ -285,103 +282,9 @@ jobs:
           echo "app_version=$app_version" >> "$GITHUB_OUTPUT"
           echo "android_version_code=$android_version_code" >> "$GITHUB_OUTPUT"
 
-  native-engine:
-    name: Compile patched Android arm64 release engine
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Restore exact-patch native engine
-        id: engine-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: build/bstream-impeller/ci-engine
-          key: impeller-release-arm64-v1-${{ runner.os }}-${{ env.IMPELLER_VARIANT }}-${{ env.FLUTTER_FRAMEWORK_REVISION }}-${{ env.DEPOT_TOOLS_REVISION }}-${{ hashFiles('tool/impeller/**/*.patch', 'tool/impeller/experimental/combined-r5/manifest.json', 'tool/impeller/candidate_sources.py', 'tool/impeller/build_android_engine.sh') }}
-
-      - name: Reserve engine build disk space
-        if: steps.engine-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          # This isolated hosted runner builds only the native engine. Its
-          # preinstalled mobile SDKs/tools are not needed (the engine fetches
-          # its own pinned toolchain). Leave app-build runners untouched.
-          df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift /opt/hostedtoolcache
-          df -h /
-          test "$(df -Pk / | awk 'NR==2 {print $4}')" -ge 30000000
-
-      - name: Fetch pinned Flutter engine dependencies
-        if: steps.engine-cache.outputs.cache-hit != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          engine_root="$RUNNER_TEMP/bstream-engine-src"
-          mkdir -p "$engine_root"
-          git init "$engine_root/depot_tools"
-          git -C "$engine_root/depot_tools" fetch --depth=1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$DEPOT_TOOLS_REVISION"
-          git -C "$engine_root/depot_tools" checkout --detach FETCH_HEAD
-          test "$(git -C "$engine_root/depot_tools" rev-parse HEAD)" = "$DEPOT_TOOLS_REVISION"
-          git clone --depth=1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$engine_root/flutter"
-          test "$(git -C "$engine_root/flutter" rev-parse HEAD)" = "$FLUTTER_FRAMEWORK_REVISION"
-          cd "$engine_root/flutter"
-          # No Fuchsia or Web engine is built here. Keep Android and Linux-host
-          # dependencies and the standard sync hooks.
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("engine/scripts/standard.gclient")
-          config = p.read_text().replace('"custom_deps": {},',
-              '"custom_deps": {},\n    "custom_vars": {"download_fuchsia_deps": False, "download_esbuild": False},')
-          Path(".gclient").write_text(config)
-          PY
-          export PATH="$engine_root/depot_tools:$PATH"
-          export DEPOT_TOOLS_UPDATE=0
-          gclient sync --no-history --jobs 6
-          df -h /
-
-      - name: Compile the pinned custom release engine
-        if: steps.engine-cache.outputs.cache-hit != 'true'
-        shell: bash
-        env:
-          BSTREAM_ENGINE_JOBS: "4"
-        run: |
-          set -euo pipefail
-          bash tool/impeller/build_android_engine.sh release "$RUNNER_TEMP/bstream-engine-src/flutter" \
-            build/bstream-impeller/ci-engine/libflutter.so "$IMPELLER_VARIANT"
-
-      - name: Verify native build identity
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, json, os, sys
-          from pathlib import Path
-          p = Path("build/bstream-impeller/ci-engine/libflutter.so")
-          m = json.loads(p.with_suffix(".so.json").read_text())
-          assert m["mode"] == "release" and m["abi"] == "arm64-v8a"
-          assert m["frameworkRevision"] == "c197ca5199e9ee5661e865596c9c07294dfab51c"
-          assert m["engineRevision"] == "89c39edfdfae2949f6806e4a315c0c08522238b7"
-          sys.path.insert(0, "tool/impeller")
-          from candidate_sources import source_identity
-          assert all(m.get(k) == v for k, v in source_identity("release", os.environ["IMPELLER_VARIANT"]).items())
-          assert m["librarySha256"] == hashlib.sha256(p.read_bytes()).hexdigest()
-          print(json.dumps(m, indent=2))
-          PY
-
-      - name: Upload release engine and provenance
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: impeller-native-release-arm64
-          path: build/bstream-impeller/ci-engine/
-          if-no-files-found: error
-          retention-days: 14
-
   android:
     name: Android release APKs
-    needs: [metadata, quality, native-engine]
+    needs: [metadata, quality]
     permissions:
       contents: read
       actions: read
@@ -410,34 +313,44 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Download custom ARM64 release engine
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: impeller-native-release-arm64
-          path: build/bstream-impeller/ci-engine
-
-      - name: Verify engine provenance and prepare Maven dependency
+      - name: Download and verify the pinned custom Android engine
         shell: bash
         run: |
           set -euo pipefail
           test "$(cat "$FLUTTER_ROOT/bin/internal/engine.version")" = "$FLUTTER_ENGINE_REVISION"
           test "$(git -C "$FLUTTER_ROOT" rev-parse HEAD)" = "$FLUTTER_FRAMEWORK_REVISION"
-          version="1.0.0-$FLUTTER_ENGINE_REVISION"
-          mkdir -p "$RUNNER_TEMP/bstream-official-jars"
+          flutter --version --machine > "$RUNNER_TEMP/flutter-sdk-identity.json"
+          release="$RUNNER_TEMP/flutter-custom-android-release"
+          archive="$RUNNER_TEMP/flutter-custom-android-release.zip"
           curl --fail --location --retry 3 \
-            "https://storage.googleapis.com/download.flutter.io/io/flutter/arm64_v8a_release/$version/arm64_v8a_release-$version.jar" \
-            --output "$RUNNER_TEMP/bstream-official-jars/arm64_v8a_release.jar"
-          python3 tool/impeller/create_engine_maven.py --mode release \
-            --library build/bstream-impeller/ci-engine/libflutter.so \
-            --repo build/bstream-impeller/ci-maven \
-            --official-jar "$RUNNER_TEMP/bstream-official-jars/arm64_v8a_release.jar"
-          # Refuse an unexpected variant even if its manifest is otherwise valid.
-          python3 - <<'PYCODE'
-          import json, os
+            "https://github.com/BryamContreras/flutter/releases/download/$FLUTTER_CUSTOM_ENGINE_TAG/flutter-3.47.9-custom.1-android-release.zip" \
+            --output "$archive"
+          echo "$FLUTTER_CUSTOM_ENGINE_ZIP_SHA256  $archive" | sha256sum --check
+          mkdir "$release"
+          unzip -q "$archive" -d "$release"
+          (cd "$release" && sha256sum --check SHA256SUMS)
+          python3 - "$release/build-manifest.json" "$RUNNER_TEMP/flutter-sdk-identity.json" <<'PY'
+          import json, os, sys
           from pathlib import Path
-          manifest = json.loads(Path("build/bstream-impeller/ci-maven/bstream-engine-manifest.json").read_text())
-          assert manifest["variant"] == os.environ["IMPELLER_VARIANT"]
-          PYCODE
+          m = json.loads(Path(sys.argv[1]).read_text())
+          sdk = json.loads(Path(sys.argv[2]).read_text())
+          assert m["release"] == os.environ["FLUTTER_CUSTOM_ENGINE_TAG"]
+          assert m["source"]["commit"] == os.environ["FLUTTER_CUSTOM_ENGINE_COMMIT"]
+          assert m["mode"] == "release"
+          assert set(m["abis"]) == {"armeabi-v7a", "arm64-v8a", "x86_64"}
+          assert m["sdk"]["frameworkRevision"] == sdk["frameworkRevision"] == os.environ["FLUTTER_FRAMEWORK_REVISION"]
+          assert m["sdk"]["engineRevision"] == sdk["engineRevision"] == os.environ["FLUTTER_ENGINE_REVISION"]
+          assert m["sdk"]["dartSdkVersion"] == sdk["dartSdkVersion"] == "3.13.7"
+          PY
+          # Dedicated runner; enable the packaged, hash-checked substitution of
+          # the embedding and every native Release ABI. Debug/Profile untouched.
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          init="$gradle_home/init.d/bstream-custom-android-release.gradle"
+          mkdir -p "$(dirname "$init")"
+          test ! -e "$init"
+          cp "$release/use_custom_engine.init.gradle" "$init"
+          echo "FLUTTER_CUSTOM_ANDROID_RELEASE=$release" >> "$GITHUB_ENV"
+          echo "BSTREAM_CUSTOM_ENGINE_INIT=$init" >> "$GITHUB_ENV"
 
       - name: Fetch previous signed distributions and verify trust anchor
         env:
@@ -472,15 +385,23 @@ jobs:
             if [[ "$expired" == true ]]; then
               continue
             fi
-            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$previous/ci/$name"
-            echo "$sha  $name" | (cd "$previous/ci" && sha256sum --check)
+            mkdir "$previous/ci/$id"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$previous/ci/$id/$name"
+            echo "$sha  $name" | (cd "$previous/ci/$id" && sha256sum --check)
           done <<'PREVIOUS_CI'
           15043280078 003809f995c603378c67331bba7811c9a92680aea0d575b9843b147238066c59 BStream-Music-1.3.1-Android-arm64-v8a.apk
           15043190165 a52318a687ffc1c6f6de2e6510e3a6eaa1399755869168ffc1efc749f4848f9e BStream-Music-1.3.1-Android-Universal-ARM.apk
           15043115055 3a6b55bce93bdf94390d8c1f657ee61ba306ee72e0e61ff3c625fc36f8f8ffe8 BStream-Music-1.3.1-Android-armeabi-v7a.apk
           15042421649 a3b7f077a34321fc48a3794aa2ed4bbb41714d4a2a112a30ccb0b7bd3ddc0e5e BStream-Music-1.3.1-Android-x86_64.apk
+          15656675663 39aae979641998bb0d0f1963ebd8217d7f01b52cf1fcf4fd486deb34a16a0dfa BStream-Music-1.3.1-Android-arm64-v8a.apk
+          15654884153 deff6d435e6a43821de57381dc56c8ffca637d86404762809ef319e3c01d34a6 BStream-Music-1.3.1-Android-Universal-ARM.apk
+          15654849179 a50927bb1517d64c36df151dcb56ec15c58898630b0af1938843aa862fde5c10 BStream-Music-1.3.1-Android-armeabi-v7a.apk
+          15654824176 11a0cb63fddf07b703dad21232759d292b57117484108686665f1554e8aa3bb3 BStream-Music-1.3.1-Android-x86_64.apk
           PREVIOUS_CI
-          smoke_previous="$previous/ci/BStream-Music-1.3.1-Android-x86_64.apk"
+          smoke_previous="$previous/ci/15654824176/BStream-Music-1.3.1-Android-x86_64.apk"
+          if [[ ! -f "$smoke_previous" ]]; then
+            smoke_previous="$previous/ci/15042421649/BStream-Music-1.3.1-Android-x86_64.apk"
+          fi
           if [[ ! -f "$smoke_previous" ]]; then
             smoke_previous="$previous/anchor/BStream-Music-1.2.9-Android-x86_64.apk"
           fi
@@ -530,8 +451,6 @@ jobs:
             if flutter build apk --release --split-per-abi \
               --target-platform android-arm,android-arm64,android-x64 \
               --build-number "$ANDROID_VERSION_CODE" -Pforce-version-code-ignoring-abi=true \
-              -Pbstream-impeller-engine-repo="$PWD/build/bstream-impeller/ci-maven" \
-              -Pbstream-impeller-engine-mode=release -Pbstream-impeller-engine-variant="$IMPELLER_VARIANT" \
               2>&1 | tee "$log"; then
               exit 0
             fi
@@ -551,14 +470,16 @@ jobs:
         run: |
           set -euo pipefail
           flutter build apk --release --target-platform android-arm,android-arm64 \
-            --build-number "$ANDROID_VERSION_CODE" -Pdisable-abi-filtering=true -Pbstream-arm-only=true \
-            -Pbstream-impeller-engine-repo="$PWD/build/bstream-impeller/ci-maven" \
-            -Pbstream-impeller-engine-mode=release -Pbstream-impeller-engine-variant="$IMPELLER_VARIANT"
+            --build-number "$ANDROID_VERSION_CODE" -Pdisable-abi-filtering=true -Pbstream-arm-only=true
 
-      - name: Remove temporary signing material
+      - name: Remove temporary signing material and Gradle opt-in
         if: always()
         shell: bash
-        run: rm -f "$RUNNER_TEMP/bstream-upload-keystore.jks"
+        run: |
+          rm -f "$RUNNER_TEMP/bstream-upload-keystore.jks"
+          if [[ -n "${BSTREAM_CUSTOM_ENGINE_INIT:-}" ]]; then
+            rm -f "$BSTREAM_CUSTOM_ENGINE_INIT"
+          fi
 
       - name: Verify and name Android APKs
         shell: bash
@@ -658,7 +579,11 @@ jobs:
           done
           mapfile -t previous < <(find "$RUNNER_TEMP/bstream-previous" -type f -name '*.apk' | sort)
           test "${#previous[@]}" -ge 3
-          engine="$PWD/build/bstream-impeller/ci-engine/libflutter.so"
+          version="1.0.0-$FLUTTER_ENGINE_REVISION-custom.1"
+          maven="$FLUTTER_CUSTOM_ANDROID_RELEASE/maven/io/flutter"
+          arm32_engine="$maven/armeabi_v7a_release/$version/armeabi_v7a_release-$version.jar"
+          arm64_engine="$maven/arm64_v8a_release/$version/arm64_v8a_release-$version.jar"
+          x64_engine="$maven/x86_64_release/$version/x86_64_release-$version.jar"
           mkdir -p dist/android-verification
           verify() {
             local name="$1"
@@ -670,14 +595,15 @@ jobs:
               --expected-cert-sha256 "$ANDROID_RELEASE_CERT_SHA256" \
               --minimum-previous-version-code "$ANDROID_PREVIOUS_VERSION_CODE" \
               --expected-version-code "$ANDROID_VERSION_CODE" --expected-version-name "$APP_VERSION" \
+              --expected-impeller-backend opengles \
               --output "dist/android-verification/$name.json" "$@"
           }
-          verify armeabi-v7a --abis armeabi-v7a --official-engine "armeabi-v7a=$ANDROID_STOCK_ARMV7_SHA256"
-          verify arm64-v8a --abis arm64-v8a --arm64-library "$engine"
-          verify x86_64 --abis x86_64 --official-engine "x86_64=$ANDROID_STOCK_X64_SHA256"
-          verify Universal-ARM --abis armeabi-v7a arm64-v8a --arm64-library "$engine" \
-            --official-engine "armeabi-v7a=$ANDROID_STOCK_ARMV7_SHA256"
-          cp build/bstream-impeller/ci-engine/libflutter.so.json dist/android-verification/engine.json
+          verify armeabi-v7a --abis armeabi-v7a --engine-jar "armeabi-v7a=$arm32_engine"
+          verify arm64-v8a --abis arm64-v8a --engine-jar "arm64-v8a=$arm64_engine"
+          verify x86_64 --abis x86_64 --engine-jar "x86_64=$x64_engine"
+          verify Universal-ARM --abis armeabi-v7a arm64-v8a \
+            --engine-jar "armeabi-v7a=$arm32_engine" --engine-jar "arm64-v8a=$arm64_engine"
+          cp "$FLUTTER_CUSTOM_ANDROID_RELEASE/build-manifest.json" dist/android-verification/engine.json
           # Unchanged certificate and exact engine bytes are required before any
           # APK upload step can run.
 

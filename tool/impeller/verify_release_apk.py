@@ -2,7 +2,7 @@
 
 Previous APKs must be trusted published predecessors for this variant's upgrade
 path. Engine references must come from the approved candidate ARM64 binary or
-the pinned official Flutter release JAR/digest for that ABI. APKs can contain
+a pinned Flutter Release JAR/digest for that ABI. APKs can contain
 AGP-stripped libraries even when the corresponding official JAR is unstripped;
 in that case provide the independently verified stripped SHA-256 digest with
 `--official-engine`. This verifier does not download, sign, install, or modify
@@ -134,6 +134,40 @@ def apk_metadata(path, aapt2, apksigner):
     return data
 
 
+def verify_impeller_backend(text, expected):
+    """Require one exact Android application-level manifest preference."""
+    elements = []
+    stack = []
+    for line in text.splitlines():
+        element = re.match(r"^(\s*)E: ([\w.-]+)(?:\s|$)", line)
+        if element:
+            indent, name = len(element[1]), element[2]
+            while stack and stack[-1]["indent"] >= indent:
+                stack.pop()
+            node = {"indent": indent, "name": name,
+                    "parent": stack[-1] if stack else None, "attrs": {}}
+            elements.append(node)
+            stack.append(node)
+            continue
+        attr = re.match(
+            r'^\s*A: (?:http://schemas\.android\.com/apk/res/android:|android:)'
+            r'(name|value)\(0x[0-9a-fA-F]+\)="([^"]*)"(?:\s|$)', line
+        )
+        if attr and stack and stack[-1]["name"] == "meta-data":
+            attrs = stack[-1]["attrs"]
+            require(attr[1] not in attrs, "Duplicate Android meta-data attribute")
+            attrs[attr[1]] = attr[2]
+    matches = [
+        node["attrs"].get("value") for node in elements
+        if node["name"] == "meta-data"
+        and node["parent"] is not None and node["parent"]["name"] == "application"
+        and node["attrs"].get("name") == "io.flutter.embedding.android.ImpellerBackend"
+    ]
+    require(matches == [expected],
+            f"Expected one application-level ImpellerBackend={expected}; got {matches}")
+    return expected
+
+
 def checked_zip_names(archive):
     names = archive.namelist()
     require(len(names) == len(set(names)), "Archive contains duplicate ZIP entry names")
@@ -166,15 +200,15 @@ def approved_library(path, abi):
     return {"kind": "approvedLibrary", "file": path.name, "sha256": digest}
 
 
-def approved_official_jar(path, abi):
+def approved_engine_jar(path, abi):
     entry = f"lib/{abi}/libflutter.so"
     with ZipFile(path) as archive:
         names = checked_zip_names(archive)
-        require(entry in names, f"Official JAR does not contain {entry}")
+        require(entry in names, f"Approved engine JAR does not contain {entry}")
         with archive.open(entry) as stream:
             digest = engine_digest(stream, abi, entry)
     return {
-        "kind": "trustedOfficialJar",
+        "kind": "trustedEngineJar",
         "file": path.name,
         "jarSha256": sha256_file(path),
         "sha256": digest,
@@ -229,7 +263,7 @@ def approved_engines(abis, arm64_library, official_hashes, engine_jars):
         result[abi] = {"kind": "trustedOfficialDigest", "sha256": digest_text(digest)}
     for abi, jar in engine_jars.items():
         require(abi in abis and abi not in result, f"Unexpected/duplicate approved engine for {abi}")
-        result[abi] = approved_official_jar(Path(jar), abi)
+        result[abi] = approved_engine_jar(Path(jar), abi)
     require(result.keys() == abis, f"Missing approved native engine reference for {sorted(abis - result.keys())}")
     return result
 
@@ -237,7 +271,7 @@ def approved_engines(abis, arm64_library, official_hashes, engine_jars):
 def verify_release(candidate, previous, abis, approved, aapt2, apksigner,
                    expected_package=DEFAULT_PACKAGE, expected_version_code=None,
                    expected_version_name=None, expected_cert_sha256=None,
-                   minimum_previous_version_code=None):
+                   minimum_previous_version_code=None, expected_impeller_backend=None):
     if expected_cert_sha256 is not None:
         expected_cert_sha256 = digest_text(expected_cert_sha256)
     if minimum_previous_version_code is not None:
@@ -269,6 +303,11 @@ def verify_release(candidate, previous, abis, approved, aapt2, apksigner,
     engines = apk_native_engines(candidate, abis)
     for abi, digest in engines.items():
         require(digest == approved[abi]["sha256"], f"libflutter.so SHA-256 differs from approved {abi} engine")
+    if expected_impeller_backend is not None:
+        current["impellerBackendPreference"] = verify_impeller_backend(
+            run_tool(aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", candidate),
+            expected_impeller_backend,
+        )
     predecessor_max = max((old["versionCode"] for old in prior), default=None)
     floor = max(value for value in (predecessor_max, minimum_previous_version_code) if value is not None)
     return {
@@ -323,7 +362,7 @@ def main(argv=None):
     parser.add_argument("--official-engine", action="append", default=[], metavar="ABI=SHA256",
                         help="Trusted stock libflutter.so digest for an ABI; repeatable")
     parser.add_argument("--engine-jar", action="append", default=[], metavar="ABI=PATH",
-                        help="Trusted pinned official Flutter engine JAR for an ABI; repeatable")
+                        help="Trusted pinned Flutter Release engine JAR for an ABI; repeatable")
     parser.add_argument("--aapt2", type=Path, required=True)
     parser.add_argument("--apksigner", type=Path, required=True)
     parser.add_argument("--expected-package", default=DEFAULT_PACKAGE)
@@ -332,6 +371,8 @@ def main(argv=None):
     parser.add_argument("--expected-cert-sha256", help="Independent trusted release signing certificate DER SHA-256")
     parser.add_argument("--minimum-previous-version-code", type=int,
                         help="Require a version code strictly greater than this historical release floor")
+    parser.add_argument("--expected-impeller-backend", choices=("opengles", "vulkan"),
+                        help="Require an exact application-level Impeller backend preference")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     safe_receipt = False
@@ -349,7 +390,8 @@ def main(argv=None):
         approved = approved_engines(set(abis), args.arm64_library, hashes, jars)
         receipt = verify_release(args.candidate, previous, set(abis), approved, args.aapt2, args.apksigner,
                                  args.expected_package, args.expected_version_code, args.expected_version_name,
-                                 args.expected_cert_sha256, args.minimum_previous_version_code)
+                                 args.expected_cert_sha256, args.minimum_previous_version_code,
+                                 args.expected_impeller_backend)
         write_receipt(args.output, receipt)
     except (VerificationError, OSError, BadZipFile, ValueError, subprocess.SubprocessError) as error:
         if safe_receipt:

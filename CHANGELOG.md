@@ -28,6 +28,14 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+133 ? 2026-12-04
+
+### Changed
+
+- Android Release builds use the pinned Flutter 3.47.9-custom.1 engine for
+  ARMv7, ARM64 and x86_64, preferring Impeller OpenGL ES with engine fallback.
+- Preserve Android signing identity and use versionCode 4133 for in-place updates.
+
 ## 1.3.1+132 — 2026-11-12
 
 ### Added

@@ -25,6 +25,22 @@ def pem(data):
 
 
 class MetadataTests(unittest.TestCase):
+    def test_impeller_backend_requires_exact_application_metadata(self):
+        head = "E: manifest\n  E: application (line=1)\n"
+        entry = (
+            "    E: meta-data (line=2)\n"
+            '      A: http://schemas.android.com/apk/res/android:name(0x01010003)="io.flutter.embedding.android.ImpellerBackend" (Raw: "io.flutter.embedding.android.ImpellerBackend")\n'
+            '      A: android:value(0x01010024)="opengles" (Raw: "opengles")\n'
+        )
+        self.assertEqual(verify.verify_impeller_backend(head + entry, "opengles"), "opengles")
+        for invalid in (
+            head, head + entry + entry, head + entry.replace("opengles", "vulkan"),
+            head + "    E: activity\n" + "\n".join("  " + line for line in entry.splitlines()),
+            head + entry.replace('"opengles" (Raw: "opengles")', "@0x7f010001"),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(verify.VerificationError):
+                verify.verify_impeller_backend(invalid, "opengles")
+
     def test_badging_valid(self):
         data = verify.parse_badging(
             "package: name='com.example.app' versionCode='2132' versionName='1.3.2' compileSdkVersion='37'\n"
@@ -126,7 +142,7 @@ class ReleaseVerificationTests(unittest.TestCase):
         self.assertEqual(receipt["versionCodeIncreaseFromHighestPredecessor"], 1)
         self.assertEqual(receipt["engines"]["arm64-v8a"]["actualSha256"],
                          hashlib.sha256(self.arm.read_bytes()).hexdigest())
-        self.assertEqual(receipt["engines"]["armeabi-v7a"]["approved"]["kind"], "trustedOfficialJar")
+        self.assertEqual(receipt["engines"]["armeabi-v7a"]["approved"]["kind"], "trustedEngineJar")
 
     def test_requires_correct_package_and_signature(self):
         self.current["package"] = "com.other.app"
@@ -172,6 +188,20 @@ class ReleaseVerificationTests(unittest.TestCase):
         self.current["badgingAbis"] = ["arm64-v8a"]
         with self.assertRaisesRegex(verify.VerificationError, "AAPT2 ABI"):
             self.verify()
+
+    def test_preferred_backend_is_checked_in_final_apk(self):
+        tree = (
+            "E: manifest\n  E: application\n    E: meta-data\n"
+            '      A: android:name(0x01010003)="io.flutter.embedding.android.ImpellerBackend"\n'
+            '      A: android:value(0x01010024)="opengles"\n'
+        )
+        with patch.object(verify, "run_tool", return_value=tree) as run:
+            receipt = self.verify(expected_impeller_backend="opengles")
+            self.assertEqual(receipt["candidate"]["impellerBackendPreference"], "opengles")
+            run.assert_called_once_with(Path("aapt2"), "dump", "xmltree", "--file",
+                                        "AndroidManifest.xml", self.candidate)
+            with self.assertRaises(verify.VerificationError):
+                self.verify(expected_impeller_backend="vulkan")
 
     def test_requires_correct_engines_for_all_abis(self):
         for abi in self.abis:
