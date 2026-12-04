@@ -5,6 +5,12 @@ allprojects {
     }
 }
 
+// Only the Android project opts in. Do not add repositories to Flutter's
+// included Gradle tooling build.
+if (providers.gradleProperty("bstream-custom-engine-release").isPresent) {
+    apply(from = "custom-engine.gradle")
+}
+
 val newBuildDir: Directory =
     rootProject.layout.buildDirectory
         .dir("../../build")

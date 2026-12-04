@@ -342,15 +342,8 @@ jobs:
           assert m["sdk"]["engineRevision"] == sdk["engineRevision"] == os.environ["FLUTTER_ENGINE_REVISION"]
           assert m["sdk"]["dartSdkVersion"] == sdk["dartSdkVersion"] == "3.13.7"
           PY
-          # Dedicated runner; enable the packaged, hash-checked substitution of
-          # the embedding and every native Release ABI. Debug/Profile untouched.
-          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
-          init="$gradle_home/init.d/bstream-custom-android-release.gradle"
-          mkdir -p "$(dirname "$init")"
-          test ! -e "$init"
-          cp "$release/use_custom_engine.init.gradle" "$init"
+          # Opt in only in the Android application's own Gradle build.
           echo "FLUTTER_CUSTOM_ANDROID_RELEASE=$release" >> "$GITHUB_ENV"
-          echo "BSTREAM_CUSTOM_ENGINE_INIT=$init" >> "$GITHUB_ENV"
 
       - name: Fetch previous signed distributions and verify trust anchor
         env:
@@ -451,6 +444,7 @@ jobs:
             if flutter build apk --release --split-per-abi \
               --target-platform android-arm,android-arm64,android-x64 \
               --build-number "$ANDROID_VERSION_CODE" -Pforce-version-code-ignoring-abi=true \
+              -Pbstream-custom-engine-release="$FLUTTER_CUSTOM_ANDROID_RELEASE" \
               2>&1 | tee "$log"; then
               exit 0
             fi
@@ -470,16 +464,13 @@ jobs:
         run: |
           set -euo pipefail
           flutter build apk --release --target-platform android-arm,android-arm64 \
-            --build-number "$ANDROID_VERSION_CODE" -Pdisable-abi-filtering=true -Pbstream-arm-only=true
+            --build-number "$ANDROID_VERSION_CODE" -Pdisable-abi-filtering=true -Pbstream-arm-only=true \
+            -Pbstream-custom-engine-release="$FLUTTER_CUSTOM_ANDROID_RELEASE"
 
-      - name: Remove temporary signing material and Gradle opt-in
+      - name: Remove temporary signing material
         if: always()
         shell: bash
-        run: |
-          rm -f "$RUNNER_TEMP/bstream-upload-keystore.jks"
-          if [[ -n "${BSTREAM_CUSTOM_ENGINE_INIT:-}" ]]; then
-            rm -f "$BSTREAM_CUSTOM_ENGINE_INIT"
-          fi
+        run: rm -f "$RUNNER_TEMP/bstream-upload-keystore.jks"
 
       - name: Verify and name Android APKs
         shell: bash

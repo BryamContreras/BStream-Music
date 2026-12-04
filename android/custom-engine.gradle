@@ -1,0 +1,92 @@
+// Copyright 2026 The Flutter Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+// Adapted from v3.47.9-custom.1's use_custom_engine.init.gradle.
+// Apply only to the BStream Android root project, not Flutter's included build
+// (which prohibits project-level repositories). Debug/Profile stay official.
+
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+
+def upstream = '1.0.0-89c39edfdfae2949f6806e4a315c0c08522238b7'
+def custom = upstream + '-custom.1'
+def modules = ['flutter_embedding_release', 'arm64_v8a_release',
+               'armeabi_v7a_release', 'x86_64_release'] as Set
+def rootEnv = providers.gradleProperty('bstream-custom-engine-release').orNull
+if (rootEnv == null || rootEnv.trim().isEmpty()) {
+    throw new GradleException('bstream-custom-engine-release must name the verified, extracted custom Android release directory.')
+}
+if (providers.gradleProperty('bstream-impeller-engine-repo').isPresent()) {
+    throw new GradleException('Do not combine the stable custom release with a local Impeller experiment.')
+}
+def release = rootProject.file(rootEnv).canonicalFile
+def manifest = new JsonSlurper().parse(new File(release, 'build-manifest.json'))
+if (manifest.release != 'v3.47.9-custom.1' || manifest.mavenVersion != custom ||
+        manifest.mode != 'release' || manifest.artifacts.keySet() != modules ||
+        manifest.source.commit != '493313b446d90dc1ed8c35331d1f444ecdac09b0' ||
+        manifest.source.tree != '8ac19ac2e450616b3b085d2e88e9860a82cd944f' ||
+        manifest.sdk.frameworkRevision != 'c197ca5199e9ee5661e865596c9c07294dfab51c' ||
+        manifest.sdk.engineRevision != upstream.substring('1.0.0-'.length()) ||
+        manifest.sdk.dartSdkVersion != '3.13.7') {
+    throw new GradleException('The custom release manifest does not match Flutter 3.47.9 / Dart 3.13.7.')
+}
+
+def digest = { File f ->
+    def hash = MessageDigest.getInstance('SHA-256')
+    f.withInputStream { stream ->
+        byte[] buffer = new byte[65536]
+        int n
+        while ((n = stream.read(buffer)) != -1) hash.update(buffer, 0, n)
+    }
+    hash.digest().encodeHex().toString()
+}
+if (digest(new File(release, 'build-manifest.json')) !=
+        '4bfd972871e8c375dbee8a1c3f6e777904650acd18560504a5d66772b0b74b77') {
+    throw new GradleException('The manifest is not the published custom.1 manifest.')
+}
+def mavenRoot = new File(release, 'maven')
+modules.each { module ->
+    def dir = new File(mavenRoot, "io/flutter/${module}/${custom}")
+    ['jar', 'pom'].each { ext ->
+        def file = new File(dir, "${module}-${custom}.${ext}")
+        if (!file.isFile() || digest(file) != manifest.artifacts[module][ext + 'Sha256']) {
+            throw new GradleException("Invalid custom engine artifact: ${module}.${ext}")
+        }
+    }
+}
+
+rootProject.allprojects { project ->
+    // Only the four explicitly versioned custom Release artifacts can come
+    // from this repository. All AndroidX/other dependencies retain their
+    // existing repositories and versions.
+    project.repositories.exclusiveContent {
+        forRepository {
+            project.repositories.maven {
+                name = 'PinnedFlutterCustomAndroidRelease'
+                url = mavenRoot.toURI()
+                metadataSources { mavenPom(); artifact() }
+            }
+        }
+        filter { modules.each { module -> includeVersion('io.flutter', module, custom) } }
+    }
+    project.configurations.configureEach { config ->
+        config.resolutionStrategy.eachDependency { details ->
+            def requested = details.requested
+            if (requested.group == 'io.flutter' && requested.name in modules) {
+                if (requested.version != upstream && requested.version != custom) {
+                    throw new GradleException("Requested ${requested} is not the pinned SDK engine; refusing to mix engine revisions.")
+                }
+                details.useVersion(custom)
+                details.because('Opt-in, pinned Flutter 3.47.9 custom Android Release')
+            }
+        }
+        config.resolutionStrategy.componentSelection {
+            all { selection ->
+                def candidate = selection.candidate
+                if (candidate.group == 'io.flutter' && candidate.module in modules && candidate.version != custom) {
+                    selection.reject('Only the verified custom Release revision is allowed for these modules')
+                }
+            }
+        }
+    }
+}

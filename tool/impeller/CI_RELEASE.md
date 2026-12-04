@@ -1,4 +1,4 @@
-﻿# Android distribution engine
+# Android distribution engine
 
 The Android job in `.github/workflows/desktop-builds.yml` consumes the
 published [Flutter 3.47.9-custom.1 Android Release](https://github.com/BryamContreras/flutter/releases/tag/v3.47.9-custom.1),
@@ -10,8 +10,10 @@ engine artifact revision `89c39edfdfae2949f6806e4a315c0c08522238b7`,
 Dart 3.13.7).
 
 CI verifies the archive against a pinned SHA-256, checks all package files
-and the manifest, and installs the package's Gradle init script only for
-the Android build. It substitutes the exact Release embedding and native
+and the manifest, and passes the extracted release path to
+`android/custom-engine.gradle` for the Android project only. This adapts
+the published init script's rules without registering repositories in
+Flutter's included Gradle tooling build. It substitutes the exact Release embedding and native
 engines for **all three ABIs**: ARMv7, ARM64, x86_64. Universal ARM includes
 both custom ARM engines. The APK verifier compares the actual native ELF
 payload against the approved Release JAR for each ABI and checks the
