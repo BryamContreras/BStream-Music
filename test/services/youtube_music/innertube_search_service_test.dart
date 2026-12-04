@@ -2095,6 +2095,79 @@ void main() {
       },
     );
 
+    test('full playlist follows all three pages beyond 200 songs', () async {
+      List<Map<String, Object>> batch(int start, int count) => List.generate(
+        count,
+        (index) => _songRenderer(
+          videoId: 'track-${start + index}',
+          title: 'Song ${start + index}',
+          artists: const ['Artist'],
+        ),
+      );
+      final payloads = [
+        _collectionDetailPayload(batch(0, 100), continuation: 'playlist-2'),
+        _detailContinuationPayload(batch(100, 100), continuation: 'playlist-3'),
+        {
+          'onResponseReceivedActions': [
+            {
+              'appendContinuationItemsAction': {
+                'continuationItems': batch(200, 75),
+              },
+            },
+          ],
+        },
+      ];
+      transport.responses.addAll(
+        payloads.map(
+          (payload) => InnerTubeHttpResponse(
+            statusCode: HttpStatus.ok,
+            body: jsonEncode(payload),
+          ),
+        ),
+      );
+      final detail = await createService().getCollectionDetail(
+        'VLPLcollection123',
+        limit: innerTubePlaylistResultLimit,
+      );
+      expect(detail.isComplete, isTrue);
+      expect(
+        detail.songs.map((song) => song.videoId),
+        List.generate(275, (i) => 'track-$i'),
+      );
+      expect(transport.requests, hasLength(3));
+    });
+
+    test(
+      'full playlist does not claim success for a lost continuation',
+      () async {
+        transport.responses.addAll([
+          InnerTubeHttpResponse(
+            statusCode: HttpStatus.ok,
+            body: jsonEncode(
+              _collectionDetailPayload(
+                List.generate(
+                  100,
+                  (i) => _songRenderer(
+                    videoId: 'track-$i',
+                    title: 'Song $i',
+                    artists: const ['Artist'],
+                  ),
+                ),
+                continuation: 'missing-page',
+              ),
+            ),
+          ),
+          const InnerTubeHttpResponse(statusCode: HttpStatus.ok, body: '{}'),
+        ]);
+        final detail = await createService().getCollectionDetail(
+          'VLPLcollection123',
+          limit: innerTubePlaylistResultLimit,
+        );
+        expect(detail.songs, hasLength(100));
+        expect(detail.isComplete, isFalse);
+      },
+    );
+
     for (final background in [false, true]) {
       test(
         'album continuations inherit header metadata and stop token cycles (background=$background)',
@@ -2234,7 +2307,7 @@ void main() {
         await expectLater(
           service.getCollectionSongs(
             'VLPLcollection123',
-            limit: InnerTubeSearchService.maxDetailResults + 1,
+            limit: innerTubePlaylistResultLimit + 1,
           ),
           throwsRangeError,
         );

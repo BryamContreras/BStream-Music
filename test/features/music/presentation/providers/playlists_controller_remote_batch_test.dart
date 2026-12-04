@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:bstream_music/features/music/data/datasources/remote_music_datasource.dart';
 import 'package:bstream_music/features/music/domain/entities/catalog_playlist.dart';
 import 'package:bstream_music/features/music/domain/entities/catalog_track.dart';
 import 'package:bstream_music/features/music/domain/entities/local_track.dart';
@@ -9,11 +10,71 @@ import 'package:bstream_music/features/music/domain/entities/track_info.dart';
 import 'package:bstream_music/features/music/presentation/providers/music_providers.dart';
 import 'package:bstream_music/services/player/player_service.dart';
 import 'package:bstream_music/services/storage/local_database_service.dart';
+import 'package:bstream_music/services/youtube_music/innertube_search_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  const livePlaylistId = String.fromEnvironment('BSTREAM_LIVE_PLAYLIST_ID');
+  test(
+    'live public playlist imports more than 200 songs into isolated SQLite',
+    () async {
+      sqfliteFfiInit();
+      final directory = await Directory.systemTemp.createTemp(
+        'bstream-live-playlist-',
+      );
+      final database = _DiskCatalogDatabase('${directory.path}/library.db');
+      final service = InnerTubeSearchService(
+        requestTimeout: const Duration(seconds: 20),
+      );
+      addTearDown(() async {
+        service.dispose();
+        await database.close();
+        await directory.delete(recursive: true);
+      });
+      final detail = await service.getCollectionDetail(
+        'VL$livePlaylistId',
+        limit: innerTubePlaylistResultLimit,
+      );
+      // ignore: avoid_print
+      print(
+        'LIVE_PLAYLIST_READ: songs=${detail.songs.length} complete=${detail.isComplete}',
+      );
+      expect(detail.isComplete, isTrue);
+      expect(detail.songs.length, greaterThan(200));
+      final playlist = await database.createCatalogPlaylist(
+        id: 'qa-live',
+        name: 'Temporary QA playlist',
+        now: DateTime.now(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          databaseServiceProvider.overrideWithValue(database),
+          playerControllerProvider.overrideWith(_InactivePlayerController.new),
+          youtubeMusicPlaylistSyncControllerProvider.overrideWith(
+            _RecordingPlaylistSyncController.new,
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(playlistsControllerProvider.future);
+      final expected = detail.songs.map((song) => song.videoId).toList();
+      final added = await container
+          .read(playlistsControllerProvider.notifier)
+          .addRemoteTracksToPlaylist(
+            playlist.id,
+            detail.songs.map(trackInfoFromInnerTubeSong),
+          );
+      final stored = (await database.getCatalogPlaylist(playlist.id))!.entries;
+      expect(added, expected.length);
+      expect(stored.map((entry) => entry.videoId), expected);
+      // ignore: avoid_print
+      print('LIVE_PLAYLIST_IMPORT_OK: persisted=$added');
+    },
+    skip: livePlaylistId.isEmpty,
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
   test(
     'removing playlist selections preserves downloaded files and library records',
     () async {

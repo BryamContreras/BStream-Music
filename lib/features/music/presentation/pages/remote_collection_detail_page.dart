@@ -175,11 +175,28 @@ class _RemoteCollectionDetailPageState
                   onPlay: () =>
                       _play(context, visibleTracks.first, visibleTracks),
                   addingToPlaylist: _addingToPlaylist,
-                  onAddToPlaylist: visibleTracks.isEmpty
+                  onAddToPlaylist:
+                      visibleTracks.isEmpty || detail?.isComplete == false
                       ? null
                       : () => _addToPlaylist(visibleTracks, resolvedTitle),
                 ),
               ),
+              if (detail?.isComplete == false)
+                SliverToBoxAdapter(
+                  child: _CollectionStatus(
+                    key: const ValueKey('remote-collection-incomplete'),
+                    icon: Icons.info_outline_rounded,
+                    message: strings.choose(
+                      'La playlist llegó incompleta. Reintenta antes de importarla completa.',
+                      'The playlist is incomplete. Retry before importing the entire collection.',
+                    ),
+                    action: FilledButton.tonalIcon(
+                      onPressed: () => ref.invalidate(widget.detailsProvider!),
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(strings.retry),
+                    ),
+                  ),
+                ),
               switch (tracksState) {
                 AsyncData() when visibleTracks.isEmpty => SliverToBoxAdapter(
                   child: _CollectionStatus(

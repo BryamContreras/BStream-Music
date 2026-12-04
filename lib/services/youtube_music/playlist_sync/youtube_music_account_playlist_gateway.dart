@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../../../features/music/domain/entities/catalog_track.dart';
 import '../account/youtube_music_account.dart' as account;
 import 'playlist_sync_models.dart';
@@ -621,9 +623,14 @@ final class YouTubeMusicAccountPlaylistGateway
 
   PlaylistSyncSnapshot _toSyncSnapshot(account.RemotePlaylistSnapshot remote) {
     if (!remote.isComplete) {
+      if (_isLikedMusicPlaylistId(remote.playlistId) &&
+          remote.diagnostic != null) {
+        debugPrint('BStream Liked Music unreadable: ${remote.diagnostic}');
+      }
       throw PlaylistGatewayUnavailableException(
         'YouTube Music devolvió una playlist incompleta '
-        '(${remote.termination.name}).',
+        '(${remote.termination.name}).'
+        '${remote.diagnostic == null ? '' : ' ${remote.diagnostic}'}',
       );
     }
     final summary = remote.summary;

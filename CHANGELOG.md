@@ -28,6 +28,19 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+137 — 2026-12-04
+
+### Fixed
+
+- Recognize explicitly empty YouTube Music Liked Music responses without
+  generating likes, unlikes or ordinary playlist edits; keep unknown responses
+  non-destructive and expose safe schema diagnostics.
+- Give ordinary public playlists an independent 5,000-row safety bound and
+  follow scoped continuations instead of stopping after the first 100 songs.
+  Incomplete reads remain visibly incomplete and cannot be bulk-imported as a
+  complete collection.
+- Use Android versionCode 4137 for in-place updates.
+
 ## 1.3.1+136 — 2026-12-04
 
 ### Fixed

@@ -875,7 +875,7 @@ void main() {
 
     expect(source.collectionCalls, 1);
     expect(source.lastCollectionBrowseId, 'VLPL_collection');
-    expect(source.lastCollectionLimit, innerTubeDetailResultLimit);
+    expect(source.lastCollectionLimit, innerTubePlaylistResultLimit);
     expect(identical(first, second), isTrue);
     expect(first, hasLength(1));
     expect(first.single.id, 'collection-song');
@@ -956,6 +956,7 @@ void main() {
       expect(source.collectionCalls, 1);
       expect(requestedPlaylistIds, const <String>['PL_private']);
       expect(detail.title, 'Playlist privada');
+      expect(detail.isComplete, isFalse);
       expect(detail.subtitle, 'Cuenta BStream');
       expect(detail.artworkSource, 'https://img.test/private-playlist.jpg');
       expect(detail.tracks, hasLength(1));

@@ -181,10 +181,12 @@ class RemotePlaylistSnapshot {
     required this.termination,
     required this.pagesFetched,
     this.summary,
+    this.diagnostic,
   }) : entries = List<RemotePlaylistEntry>.unmodifiable(entries);
 
   final String playlistId;
   final RemotePlaylistSummary? summary;
+  final String? diagnostic;
 
   /// Ordered remote occurrences. Duplicate video ids are preserved.
   final List<RemotePlaylistEntry> entries;

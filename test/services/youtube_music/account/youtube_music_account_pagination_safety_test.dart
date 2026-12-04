@@ -124,6 +124,72 @@ void main() {
   });
 
   test(
+    'an explicitly empty LM shelf without a contents field is complete',
+    () async {
+      final snapshot = await _gateway(
+        _Transport([
+          {
+            'contents': [
+              {
+                'musicPlaylistShelfRenderer': {'playlistId': 'LM'},
+              },
+            ],
+          },
+        ]),
+      ).getPlaylist('LM');
+      expect(snapshot.isComplete, isTrue);
+      expect(snapshot.summary?.itemCount, 0);
+      expect(snapshot.entries, isEmpty);
+    },
+  );
+
+  test(
+    'LM absence, malformed contents and continuation are not empty proof',
+    () async {
+      for (final response in [
+        {},
+        {
+          'contents': [
+            {
+              'musicPlaylistShelfRenderer': {
+                'playlistId': 'LM',
+                'contents': null,
+              },
+            },
+          ],
+        },
+        {
+          'contents': [
+            {
+              'musicPlaylistShelfRenderer': {
+                'playlistId': 'LM',
+                'continuations': [
+                  {
+                    'nextContinuationData': {'continuation': 'more'},
+                  },
+                ],
+              },
+            },
+          ],
+        },
+        {
+          'contents': [
+            {
+              'musicPlaylistShelfRenderer': {'playlistId': 'PL-not-LM'},
+            },
+          ],
+        },
+      ]) {
+        final snapshot = await _gateway(
+          _Transport([response]),
+        ).getPlaylist('LM');
+        expect(snapshot.isComplete, isFalse);
+        expect(snapshot.diagnostic, isNotNull);
+      }
+    },
+  );
+
+  test(
     'missing continuation cannot complete a declared 250-song playlist',
     () async {
       final snapshot = await _gateway(
@@ -133,6 +199,39 @@ void main() {
       expect(snapshot.entries, hasLength(100));
       expect(snapshot.isComplete, isFalse);
       expect(snapshot.termination, RemotePaginationTermination.invalidResponse);
+    },
+  );
+
+  test(
+    'explicit empty LM notice is accepted only for authenticated LM',
+    () async {
+      Map<String, Object?> response(String loggedIn) => {
+        'responseContext': {
+          'serviceTrackingParams': [
+            {
+              'service': 'GFEEDBACK',
+              'params': [
+                {'key': 'browse_id', 'value': 'VLLM'},
+                {'key': 'logged_in', 'value': loggedIn},
+              ],
+            },
+          ],
+        },
+        'contents': [
+          {
+            'musicNotifierShelfRenderer': {'title': _runs('No songs here yet')},
+          },
+        ],
+      };
+      final empty = await _gateway(
+        _Transport([response('1')]),
+      ).getPlaylist('LM');
+      expect(empty.isComplete, isTrue);
+      expect(empty.entries, isEmpty);
+      final signedOut = await _gateway(
+        _Transport([response('0')]),
+      ).getPlaylist('LM');
+      expect(signedOut.isComplete, isFalse);
     },
   );
 

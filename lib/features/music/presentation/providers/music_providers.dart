@@ -2673,12 +2673,14 @@ class RemoteCollectionData {
     this.title,
     this.subtitle,
     this.artworkSource,
+    this.isComplete = true,
   }) : tracks = List<TrackInfo>.unmodifiable(tracks);
 
   final String? title;
   final String? subtitle;
   final String? artworkSource;
   final List<TrackInfo> tracks;
+  final bool isComplete;
 }
 
 typedef YouTubeMusicAuthenticatedPlaylistLoader =
@@ -2715,7 +2717,7 @@ final homeCollectionDetailProvider = FutureProvider.autoDispose
         final detail = await (search as YouTubeMusicCollectionDetailLookup)
             .getCollectionDetail(
               normalizedBrowseId,
-              limit: innerTubeDetailResultLimit,
+              limit: innerTubeCollectionResultLimit(normalizedBrowseId),
             );
         final tracks = detail.songs
             .map(trackInfoFromInnerTubeSong)
@@ -2727,6 +2729,7 @@ final homeCollectionDetailProvider = FutureProvider.autoDispose
               _nonEmptyCollectionText(detail.thumbnailUrl) ??
               (tracks.isEmpty ? null : tracks.first.thumbnailUrl),
           tracks: tracks,
+          isComplete: detail.isComplete,
         );
       }
 
@@ -2765,7 +2768,7 @@ final incomingYouTubeMusicPlaylistDetailProvider = FutureProvider.autoDispose
       StackTrace? anonymousStackTrace;
       try {
         anonymous = await anonymousFuture;
-        if (anonymous.tracks.isNotEmpty) {
+        if (anonymous.tracks.isNotEmpty && anonymous.isComplete) {
           return anonymous;
         }
       } catch (error, stackTrace) {
@@ -2781,7 +2784,14 @@ final incomingYouTubeMusicPlaylistDetailProvider = FutureProvider.autoDispose
           // very large private playlist is still more useful than the empty
           // anonymous representation, while synchronization keeps requiring
           // complete snapshots in its own stricter path.
-          return _remoteCollectionDataFromAuthenticatedPlaylist(snapshot);
+          final authenticated = _remoteCollectionDataFromAuthenticatedPlaylist(
+            snapshot,
+          );
+          if (authenticated.isComplete ||
+              anonymous == null ||
+              authenticated.tracks.length >= anonymous.tracks.length) {
+            return authenticated;
+          }
         } catch (error) {
           debugPrint('Authenticated playlist link fallback failed: $error');
         }
@@ -2840,6 +2850,7 @@ RemoteCollectionData _remoteCollectionDataFromAuthenticatedPlaylist(
         _nonEmptyCollectionText(summary?.thumbnailUrl) ??
         (tracks.isEmpty ? null : tracks.first.thumbnailUrl),
     tracks: tracks,
+    isComplete: snapshot.isComplete,
   );
 }
 
@@ -2877,7 +2888,7 @@ final homeCollectionTracksProvider = FutureProvider.autoDispose
       final lookup = search as YouTubeMusicCollectionLookup;
       final songs = await lookup.getCollectionSongs(
         normalizedBrowseId,
-        limit: innerTubeDetailResultLimit,
+        limit: innerTubeCollectionResultLimit(normalizedBrowseId),
       );
       return List.unmodifiable(songs.map(trackInfoFromInnerTubeSong));
     });

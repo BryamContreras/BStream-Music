@@ -88,6 +88,7 @@ final class InnerTubeCollectionDetail {
     this.title,
     this.subtitle,
     this.thumbnailUrl,
+    this.isComplete = true,
   }) : songs = List<InnerTubeSong>.unmodifiable(songs);
 
   final String browseId;
@@ -95,6 +96,9 @@ final class InnerTubeCollectionDetail {
   final String? subtitle;
   final String? thumbnailUrl;
   final List<InnerTubeSong> songs;
+
+  /// False when a continuation, page, or safety bound prevented a full read.
+  final bool isComplete;
 
   @override
   bool operator ==(Object other) {
@@ -104,6 +108,7 @@ final class InnerTubeCollectionDetail {
             title == other.title &&
             subtitle == other.subtitle &&
             thumbnailUrl == other.thumbnailUrl &&
+            isComplete == other.isComplete &&
             InnerTubeSong._listsEqual(songs, other.songs);
   }
 
@@ -113,6 +118,7 @@ final class InnerTubeCollectionDetail {
     title,
     subtitle,
     thumbnailUrl,
+    isComplete,
     Object.hashAll(songs),
   );
 }

@@ -19,6 +19,93 @@ void main() {
   setUpAll(sqfliteFfiInit);
 
   test(
+    'imports 275 remote occurrences and leaves empty Favorites untouched',
+    () async {
+      final sandbox = await Directory.systemTemp.createTemp(
+        'bstream-large-sync-',
+      );
+      final database = _TestDatabase(p.join(sandbox.path, 'library.db'));
+      addTearDown(() async {
+        await database.close();
+        await sandbox.delete(recursive: true);
+      });
+      final now = DateTime.utc(2026, 12, 4);
+      final repository = CatalogPlaylistRepositoryImpl(database);
+      final store = SqlitePlaylistSyncStore(
+        database,
+        conflictIdFactory: () => 'unexpected-conflict',
+      );
+      final gateway = _AccountGateway()..includeLikedMusic = true;
+      gateway.snapshots['LM'] = PlaylistSyncSnapshot(
+        remotePlaylistId: 'LM',
+        title: 'Liked Music',
+        items: const [],
+      );
+      String video(int index) =>
+          'v${(index % 270).toString().padLeft(10, '0')}';
+      gateway.snapshots['remote-one'] = PlaylistSyncSnapshot(
+        remotePlaylistId: 'remote-one',
+        title: 'Remote One',
+        items: [
+          for (var i = 0; i < 275; i++)
+            PlaylistSyncItem(
+              videoId: video(i),
+              setVideoId: 'set-$i',
+              track: CatalogTrack.youtube(videoId: video(i), title: 'Song $i'),
+            ),
+        ],
+      );
+      var entry = 0;
+      final engine = PlaylistSyncEngine(
+        store: store,
+        gateway: gateway,
+        merger: PlaylistThreeWayMerger(itemIdFactory: () => 'entry-${entry++}'),
+        mutationTokenFactory: () => 'unexpected-mutation',
+        clock: () => now,
+      );
+      final coordinator = PlaylistAccountSyncCoordinator(
+        playlists: repository,
+        store: store,
+        engine: engine,
+        catalogGateway: gateway,
+        localPlaylistIdFactory: () => 'large-local',
+        clock: () => now,
+      );
+      final first = await coordinator.syncAll('account');
+      expect(first.importedRemoteCount, 1);
+      expect(
+        first.results.values.every(
+          (result) =>
+              result.disposition == PlaylistSyncDisposition.synchronized ||
+              result.disposition == PlaylistSyncDisposition.noChanges,
+        ),
+        isTrue,
+      );
+      final imported = (await repository.getCatalogPlaylist('large-local'))!;
+      expect(
+        imported.entries.map((entry) => entry.videoId),
+        List.generate(275, video),
+      );
+      expect(
+        imported.entries.map((entry) => entry.setVideoId).toSet(),
+        hasLength(275),
+      );
+      expect(
+        (await repository.getCatalogPlaylist(Playlist.favoritesId))!.entries,
+        isEmpty,
+      );
+      expect(gateway.createCount + gateway.applyCount + gateway.deleteCount, 0);
+      final second = await coordinator.syncAll('account');
+      expect(second.importedRemoteCount, 0);
+      expect(
+        (await repository.getCatalogPlaylist('large-local'))!.entries,
+        hasLength(275),
+      );
+      expect(gateway.createCount + gateway.applyCount + gateway.deleteCount, 0);
+    },
+  );
+
+  test(
     'syncAll imports by remote ID, creates private remotes, and skips favorites',
     () async {
       final sandbox = await Directory.systemTemp.createTemp(

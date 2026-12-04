@@ -337,6 +337,11 @@ class YouTubeMusicAccountGateway
           entries: entries,
           termination: RemotePaginationTermination.invalidResponse,
           pagesFetched: pagesFetched,
+          diagnostic: normalizedPlaylistId == 'LM'
+              ? 'recognized=${page.isRecognized}; duplicateOccurrence=$repeatedOccurrence; '
+                    'rows=${page.entries.length}; continuations=${page.continuations.length}; '
+                    'headerCount=$declaredCount; ${page.diagnostic ?? ''}'
+              : null,
         );
       }
       entries.addAll(page.entries);
@@ -366,6 +371,9 @@ class YouTubeMusicAccountGateway
               ? RemotePaginationTermination.invalidResponse
               : RemotePaginationTermination.exhausted,
           pagesFetched: pagesFetched,
+          diagnostic: normalizedPlaylistId == 'LM' && suspiciousFirstPage
+              ? 'firstPageWithoutContinuation=true; observed=${entries.length}; headerCount=$declaredCount'
+              : null,
         );
       }
       if (pagesFetched >= _maxReadPages) {
@@ -915,11 +923,13 @@ class _AccountPlaylistPage {
     this.entries,
     this.continuations,
     this.isRecognized,
+    this.diagnostic,
   );
   final RemotePlaylistSummary? summary;
   final List<RemotePlaylistEntry> entries;
   final List<String> continuations;
   final bool isRecognized;
+  final String? diagnostic;
 }
 
 class _AccountPlaylistPageParser {
@@ -938,12 +948,47 @@ class _AccountPlaylistPageParser {
   RemotePlaylistSummary? header(Object? body) =>
       parser.parsePlaylistHeader(body, playlistId: playlistId);
 
-  _AccountPlaylistPage parse(Object? body) => _AccountPlaylistPage(
-    includeHeader ? header(body) : null,
-    parser.parsePlaylistEntries(body, startingPosition: startingPosition),
-    parser.parsePlaylistEntryContinuationTokens(body),
-    parser.isPlaylistEntryPage(body),
-  );
+  _AccountPlaylistPage parse(Object? body) {
+    final isLikedMusic = playlistId == 'LM';
+    final entries = parser.parsePlaylistEntries(
+      body,
+      startingPosition: startingPosition,
+    );
+    final continuations = parser.parsePlaylistEntryContinuationTokens(body);
+    final emptyLikedMusic =
+        isLikedMusic &&
+        includeHeader &&
+        startingPosition == 0 &&
+        parser.isExplicitEmptyLikedMusicPage(body);
+    final isInitialEmptyLM =
+        isLikedMusic &&
+        startingPosition == 0 &&
+        includeHeader &&
+        entries.isEmpty &&
+        continuations.isEmpty;
+    final recognized = isInitialEmptyLM
+        ? emptyLikedMusic
+        : parser.isPlaylistEntryPage(body);
+    final summary = includeHeader ? header(body) : null;
+    return _AccountPlaylistPage(
+      summary ??
+          (emptyLikedMusic
+              ? const RemotePlaylistSummary(
+                  playlistId: 'LM',
+                  title: 'Liked Music',
+                  itemCount: 0,
+                  visibility: RemotePlaylistVisibility.private,
+                  isEditable: true,
+                )
+              : null),
+      entries,
+      continuations,
+      recognized || emptyLikedMusic,
+      isLikedMusic && !recognized && !emptyLikedMusic
+          ? parser.likedMusicShape(body)
+          : null,
+    );
+  }
 }
 
 class _AccountArtistSubscriptionParser {

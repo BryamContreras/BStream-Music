@@ -17,6 +17,49 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:bstream_music/features/music/presentation/widgets/mini_player.dart';
 
 void main() {
+  testWidgets('an incomplete playlist cannot be imported as a complete one', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(480, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final player = _RecordingPlayerController();
+    var complete = false;
+    final detailProvider = FutureProvider<RemoteCollectionData>(
+      (ref) async =>
+          RemoteCollectionData(tracks: _tracks, isComplete: complete),
+    );
+    await tester.pumpWidget(
+      _detailApp(
+        player: player,
+        tracksProvider: FutureProvider((ref) async => _tracks),
+        detailsProvider: detailProvider,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('remote-collection-incomplete')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('remote-collection-add-to-playlist')),
+      findsNothing,
+    );
+    complete = true;
+    await tester.tap(find.text('Reintentar').first);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('remote-collection-incomplete')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('remote-collection-add-to-playlist')),
+      findsOneWidget,
+    );
+  });
   testWidgets(
     'album selection adds only marked songs and survives picker cancellation',
     (tester) async {
@@ -1092,6 +1135,7 @@ void main() {
 Widget _detailApp({
   required _RecordingPlayerController player,
   required FutureProvider<List<TrackInfo>> tracksProvider,
+  FutureProvider<RemoteCollectionData>? detailsProvider,
   VoidCallback? onOpenPlayer,
   AddRemoteTracksToPlaylist? onAddToPlaylist,
   String title = 'Album de contrato',
@@ -1111,6 +1155,7 @@ Widget _detailApp({
     preferCollectionArtworkForTracks: preferCollectionArtworkForTracks,
     queueSourceId: 'album:MPRE-contract',
     tracksProvider: tracksProvider,
+    detailsProvider: detailsProvider,
     emptyMessage: 'La coleccion esta vacia.',
     errorMessage: 'No se pudo cargar la coleccion.',
     onOpenPlayer: onOpenPlayer ?? _noop,
