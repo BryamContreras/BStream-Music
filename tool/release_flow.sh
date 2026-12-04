@@ -46,7 +46,7 @@ verify_metadata_alignment() {
   app_version="$(read_pubspec_version)"
   full_version="$(read_pubspec_full_version)"
   const_version="$(sed -nE "s/^[[:space:]]*static const appVersion = '([^']+)';/\1/p" lib/core/constants/app_constants.dart)"
-  iss_version="$(sed -nE 's/^#define MyAppVersion "([^"]+)"/\1/p' packaging/windows/BStreamMusic.iss)"
+  iss_version="$(sed -nE 's/^[[:space:]]*#define MyAppVersion "([^"]+)"/\1/p' packaging/windows/BStreamMusic.iss)"
 
   if [[ "$const_version" != "$app_version" ]]; then
     echo "Version mismatch: pubspec.yaml=$app_version vs AppConstants.appVersion=$const_version" >&2
