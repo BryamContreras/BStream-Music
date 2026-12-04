@@ -67,21 +67,25 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 80));
     tracker.update(track: track, status: PlayerStatus.paused);
     await Future<void>.delayed(const Duration(milliseconds: 450));
-    expect(writes, isEmpty);
+    expect(writes, hasLength(1));
+    expect(writes.single.event.qualified, isFalse);
 
     tracker.update(track: track, status: PlayerStatus.playing);
-    await _waitUntil(() => writes.isNotEmpty);
-    expect(writes.single.event.sessionId, 'session-1');
-    expect(writes.single.event.completed, isFalse);
-
-    tracker.update(track: track, status: PlayerStatus.completed);
     await _waitUntil(() => writes.length == 2);
     expect(writes.last.event.sessionId, 'session-1');
+    expect(writes.last.event.completed, isFalse);
+    expect(writes.last.event.qualified, isTrue);
+    expect(writes.last.isInitialQualification, isTrue);
+
+    tracker.update(track: track, status: PlayerStatus.completed);
+    await _waitUntil(() => writes.length == 3);
+    expect(writes.last.event.sessionId, 'session-1');
     expect(writes.last.event.completed, isTrue);
+    expect(writes.last.event.sessionEnded, isTrue);
     expect(writes.last.isInitialQualification, isFalse);
 
     tracker.update(track: track, status: PlayerStatus.playing);
-    await _waitUntil(() => writes.length == 3);
+    await _waitUntil(() => writes.length == 4);
     expect(writes.last.event.sessionId, 'session-2');
 
     await tracker.dispose();
@@ -106,6 +110,82 @@ void main() {
 
     await tracker.dispose();
   });
+
+  test(
+    'a paused short listen records a manual skip once with its last audible time',
+    () async {
+      final writes = <PlaybackHistoryWrite>[];
+      final start = DateTime(2027, 1, 2, 14, 15);
+      var elapsed = Duration.zero;
+      final tracker = QualifiedPlaybackHistoryTracker(
+        onWrite: (write) async => writes.add(write),
+        monotonicClock: () => elapsed,
+        wallClock: () => start.add(elapsed),
+      );
+      addTearDown(tracker.dispose);
+      await tracker.setEnabled(true);
+      final track = _track(duration: const Duration(minutes: 2));
+      tracker.update(track: track, status: PlayerStatus.playing);
+      elapsed = const Duration(seconds: 5);
+      tracker.update(track: track, status: PlayerStatus.paused);
+      await tracker.flush();
+      expect(writes.single.event.qualified, isFalse);
+      expect(writes.single.event.skipped, isFalse);
+      expect(writes.single.event.sessionEnded, isFalse);
+      elapsed = const Duration(seconds: 25);
+      tracker.skipActive();
+      tracker.skipActive();
+      await tracker.flush();
+      expect(writes, hasLength(2));
+      final first = writes.first.event;
+      final last = writes.last.event;
+      expect(last.sessionId, first.sessionId);
+      expect(last.startedAt, start);
+      expect(last.playedAt, start.add(const Duration(seconds: 5)));
+      expect(last.startTimezoneOffsetMinutes, start.timeZoneOffset.inMinutes);
+      expect(last.listenedMs, 5000);
+      expect(last.album, 'Album');
+      expect(last.albumBrowseId, 'MPREb_album');
+      expect(last.releaseYear, 1999);
+      expect(last.durationMs, 120000);
+      expect(last.qualified, isFalse);
+      expect(last.completed, isFalse);
+      expect(last.skipped, isTrue);
+      expect(last.sessionEnded, isTrue);
+      expect(writes.last.isInitialQualification, isFalse);
+    },
+  );
+
+  test(
+    'loading alone is ignored and a failed short listen is not a skip',
+    () async {
+      final writes = <PlaybackHistoryWrite>[];
+      var elapsed = Duration.zero;
+      final tracker = QualifiedPlaybackHistoryTracker(
+        onWrite: (write) async => writes.add(write),
+        monotonicClock: () => elapsed,
+      );
+      addTearDown(tracker.dispose);
+      await tracker.setEnabled(true);
+      final track = _track(duration: const Duration(minutes: 2));
+      tracker.update(track: track, status: PlayerStatus.loading);
+      elapsed = const Duration(seconds: 3);
+      tracker.update(track: track, status: PlayerStatus.failed);
+      tracker.skipActive();
+      await tracker.flush();
+      expect(writes, isEmpty);
+      tracker.update(track: track, status: PlayerStatus.playing);
+      elapsed = const Duration(seconds: 8);
+      tracker.update(track: track, status: PlayerStatus.failed);
+      tracker.skipActive();
+      await tracker.flush();
+      expect(writes, hasLength(1));
+      expect(writes.single.event.listenedMs, 5000);
+      expect(writes.single.event.qualified, isFalse);
+      expect(writes.single.event.skipped, isFalse);
+      expect(writes.single.event.sessionEnded, isTrue);
+    },
+  );
 
   test('a terminal skip updates the qualified session listened time', () async {
     final writes = <PlaybackHistoryWrite>[];
@@ -161,6 +241,73 @@ void main() {
     expect(timerCount, 1);
     await tracker.dispose();
   });
+
+  test(
+    'checkpoints retain one session across New Year and a native repeat starts another',
+    () async {
+      final writes = <PlaybackHistoryWrite>[];
+      final start = DateTime(2026, 12, 31, 23, 59, 25);
+      var elapsed = Duration.zero;
+      var ids = 0;
+      final tracker = QualifiedPlaybackHistoryTracker(
+        monotonicClock: () => elapsed,
+        wallClock: () => start.add(elapsed),
+        sessionIdFactory: () => 'session-${++ids}',
+        onWrite: (write) async => writes.add(write),
+      );
+      addTearDown(tracker.dispose);
+      await tracker.setEnabled(true);
+      final track = _track(duration: const Duration(minutes: 2));
+      tracker.update(
+        track: track,
+        status: PlayerStatus.playing,
+        nativeRepeatCount: 0,
+      );
+      elapsed = const Duration(seconds: 31);
+      await tracker.flush(); // Database snapshot for a backup.
+      elapsed = const Duration(seconds: 34);
+      tracker.update(track: track, status: PlayerStatus.loading);
+      elapsed = const Duration(seconds: 42);
+      tracker.update(track: track, status: PlayerStatus.playing);
+      elapsed = const Duration(seconds: 50);
+      tracker.update(
+        track: track,
+        status: PlayerStatus.playing,
+        nativeRepeatCount: 1,
+      );
+      elapsed = const Duration(seconds: 80);
+      tracker.update(
+        track: track,
+        status: PlayerStatus.playing,
+        nativeRepeatCount: 1,
+      );
+      await tracker.flush();
+
+      expect(writes.map((write) => write.event.sessionId), [
+        'session-1',
+        'session-1',
+        'session-1',
+        'session-2',
+      ]);
+      expect(writes.map((write) => write.event.listenedMs), [
+        31000,
+        34000,
+        42000,
+        30000,
+      ]);
+      expect(writes.map((write) => write.event.startedAt.year), [
+        2026,
+        2026,
+        2026,
+        2027,
+      ]);
+      expect(writes[2].event.completed, isTrue);
+      expect(
+        writes.where((write) => write.isInitialQualification),
+        hasLength(2),
+      );
+    },
+  );
 
   testWidgets('changed duration reschedules the qualification deadline', (
     tester,
@@ -223,7 +370,9 @@ void main() {
       tracker.update(track: track, status: PlayerStatus.paused);
       now = const Duration(seconds: 11);
       await tester.pump(const Duration(seconds: 10));
-      expect(writes, isEmpty);
+      expect(writes, hasLength(1));
+      expect(writes.single.event.listenedMs, 1000);
+      expect(writes.single.event.qualified, isFalse);
 
       tracker.update(track: track, status: PlayerStatus.playing);
       expect(scheduledDelays, [
@@ -232,8 +381,9 @@ void main() {
       ]);
       now = const Duration(seconds: 14);
       await tester.pump(const Duration(seconds: 3));
-      expect(writes, hasLength(1));
-      expect(writes.single.event.listenedMs, 4000);
+      expect(writes, hasLength(2));
+      expect(writes.last.event.listenedMs, 4000);
+      expect(writes.last.event.qualified, isTrue);
       await tracker.dispose();
     },
   );
@@ -258,6 +408,8 @@ PlaybackHistoryTrack _track({required Duration duration}) {
     artists: const ['Artist'],
     artistBrowseIds: const ['UC-artist'],
     album: 'Album',
+    albumBrowseId: 'MPREb_album',
+    releaseYear: 1999,
     thumbnailUrl: 'https://example.test/art.jpg',
     duration: duration,
     source: PlaybackEventSource.streaming,

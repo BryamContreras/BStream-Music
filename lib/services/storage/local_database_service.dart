@@ -17,8 +17,11 @@ import '../../features/music/domain/entities/playlist_entry.dart';
 import '../../features/music/domain/repositories/catalog_playlist_repository.dart';
 import '../recommendations/recommendation_storage_models.dart';
 import '../sharing/bstream_track_link.dart';
+import 'listening_statistics.dart';
 import 'portable_sqlite_upsert.dart';
 import 'backup_audio_layout.dart';
+
+part 'local_database_listening.dart';
 
 class PlaybackEventRetentionPolicy {
   const PlaybackEventRetentionPolicy({
@@ -143,6 +146,12 @@ const _requiredDatabaseIndexes = <_DatabaseIndexDefinition>[
     table: 'playback_events',
     columns: <String>['played_at', 'session_id'],
     descending: <bool>[true, true],
+  ),
+  _DatabaseIndexDefinition(
+    name: 'idx_listening_sessions_year_track',
+    table: 'listening_sessions',
+    columns: <String>['year', 'track_key'],
+    descending: <bool>[false, false],
   ),
   _DatabaseIndexDefinition(
     name: 'idx_related_candidates_seed_fetched_rank',
@@ -801,6 +810,10 @@ class LocalDatabaseService {
 
     final db = await database;
     final inserted = await db.transaction((transaction) async {
+      if (!event.qualified) {
+        await _recordListeningSession(transaction, event);
+        return false;
+      }
       final wasInserted = await portableSqliteUpsert(
         transaction,
         table: 'playback_events',
@@ -840,6 +853,7 @@ class LocalDatabaseService {
           };
         },
       );
+      await _recordListeningSession(transaction, event);
       if (wasInserted) {
         // Advance inside the same serialized database transaction as the new
         // event. A recommendation refresh that started from the previous
@@ -848,7 +862,40 @@ class LocalDatabaseService {
       }
       return wasInserted;
     });
-    await _prunePlaybackEventsIfDue(inserted: inserted);
+    if (event.qualified) {
+      await _prunePlaybackEventsIfDue(inserted: inserted);
+    }
+  }
+
+  /// Device-library files contribute to listening statistics only.
+  Future<void> recordDeviceListeningEvent(PlaybackEvent event) async {
+    final db = await database;
+    await db.transaction((txn) => _recordListeningSession(txn, event));
+  }
+
+  Future<List<int>> getListeningYears() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT DISTINCT year FROM listening_sessions ORDER BY year DESC',
+    );
+    return [for (final row in rows) row['year'] as int];
+  }
+
+  /// Returns an annual summary of every recorded session, with rankings of
+  /// up to [rankingLimit] entries per category. Pass null for full rankings
+  /// or zero for only the totals.
+  Future<AnnualListeningStatistics> getListeningStatistics(
+    int year, {
+    int? rankingLimit = 15,
+  }) async {
+    if (rankingLimit != null && rankingLimit < 0) {
+      throw ArgumentError.value(
+        rankingLimit,
+        'rankingLimit',
+        'Must not be negative.',
+      );
+    }
+    return _readListeningStatistics(await database, year, rankingLimit);
   }
 
   Future<List<RecommendationSeed>> getTopRecommendationSeeds({
@@ -1153,6 +1200,8 @@ class LocalDatabaseService {
     final db = await database;
     await db.transaction((transaction) async {
       await transaction.delete('playback_events');
+      await transaction.delete('listening_sessions');
+      await transaction.delete('listening_tracks');
       await transaction.delete('related_track_candidates');
       await transaction.delete('recommendation_feed_cache');
       await transaction.update('local_tracks', <String, Object?>{
@@ -1310,6 +1359,8 @@ class LocalDatabaseService {
           local['artist_browse_ids_json'],
         ),
         album: local['album']?.toString(),
+        albumBrowseId: local['album_browse_id']?.toString(),
+        releaseYear: _nullableInt(local['release_year']),
         duration: durationSeconds == null
             ? null
             : Duration(seconds: durationSeconds),
@@ -2066,6 +2117,8 @@ class LocalDatabaseService {
       'artists_json': jsonEncode(track.artists),
       'artist_browse_ids_json': jsonEncode(track.artistBrowseIds),
       'album': track.album,
+      'album_browse_id': track.albumBrowseId,
+      'release_year': track.releaseYear,
       'duration_ms': track.duration?.inMilliseconds,
       'thumbnail_url': track.thumbnailUrl,
       'source_url': track.sourceUrl,
@@ -2082,6 +2135,9 @@ class LocalDatabaseService {
         'artists_json': values['artists_json'],
         'artist_browse_ids_json': values['artist_browse_ids_json'],
         'album': values['album'] ?? current['album'],
+        'album_browse_id':
+            values['album_browse_id'] ?? current['album_browse_id'],
+        'release_year': values['release_year'] ?? current['release_year'],
         'duration_ms': values['duration_ms'] ?? current['duration_ms'],
         'thumbnail_url': values['thumbnail_url'] ?? current['thumbnail_url'],
         'source_url': values['source_url'] ?? current['source_url'],
@@ -2115,6 +2171,8 @@ class LocalDatabaseService {
             thumbnail_path TEXT,
             duration_seconds INTEGER,
             album TEXT,
+            album_browse_id TEXT,
+            release_year INTEGER,
             artists_json TEXT NOT NULL DEFAULT '[]',
             artist_browse_ids_json TEXT NOT NULL DEFAULT '[]',
             metadata_source TEXT NOT NULL DEFAULT 'youtube',
@@ -2140,11 +2198,29 @@ class LocalDatabaseService {
           )
         ''');
         await _createRecommendationTables(db);
+        await _createListeningTables(db);
         await _createPlaylistSyncTables(db);
         await _createLibraryTrackOrderTable(db);
         await _createIndexes(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 13) {
+          await _addColumnIfMissing(
+            db,
+            table: 'local_tracks',
+            column: 'album_browse_id',
+            definition: 'TEXT',
+          );
+          await _addColumnIfMissing(
+            db,
+            table: 'local_tracks',
+            column: 'release_year',
+            definition: 'INTEGER',
+          );
+          if ((await _tableNames(db)).contains('catalog_tracks')) {
+            await _addCatalogReleaseColumns(db);
+          }
+        }
         if (oldVersion < 2) {
           await _addColumnIfMissing(
             db,
@@ -2245,7 +2321,6 @@ class LocalDatabaseService {
           );
           await _createPlaylistSyncTables(db);
           await _backfillCatalogPlaylistData(db);
-          await _createIndexes(db);
         }
         if (oldVersion < 9) {
           await _createLibraryTrackOrderTable(db);
@@ -2265,6 +2340,17 @@ class LocalDatabaseService {
             column: 'audio_format_json',
             definition: 'TEXT',
           );
+        }
+        if (oldVersion < 13) {
+          await _createRecommendationTables(db);
+          final tables = await _tableNames(db);
+          if (oldVersion < 12 ||
+              !tables.contains('listening_sessions') ||
+              !tables.contains('listening_tracks')) {
+            await _createListeningTables(db);
+            await _backfillListeningSessions(db);
+          }
+          await _upgradeListeningTables(db);
         }
       },
       onOpen: _repairAndValidateCurrentSchema,
@@ -2291,6 +2377,8 @@ class LocalDatabaseService {
       'thumbnail_path': 'TEXT',
       'last_played_playlist_id': 'TEXT',
       'album': 'TEXT',
+      'album_browse_id': 'TEXT',
+      'release_year': 'INTEGER',
       'artists_json': "TEXT NOT NULL DEFAULT '[]'",
       'metadata_source': "TEXT NOT NULL DEFAULT 'youtube'",
       'source_id': 'TEXT',
@@ -2325,7 +2413,23 @@ class LocalDatabaseService {
     }
 
     await _createRecommendationTables(db);
+    if (!tables.contains('listening_sessions') ||
+        !tables.contains('listening_tracks')) {
+      await db.transaction((txn) async {
+        await _createListeningTables(txn);
+        await _backfillListeningSessions(txn);
+        await _upgradeListeningTables(txn);
+      });
+    } else {
+      final trackColumns = await _tableColumns(db, 'listening_tracks');
+      final sessionColumns = await _tableColumns(db, 'listening_sessions');
+      if (!trackColumns.containsAll(_extendedListeningTrackColumns.keys) ||
+          !sessionColumns.containsAll(_extendedListeningSessionColumns.keys)) {
+        await db.transaction(_upgradeListeningTables);
+      }
+    }
     await _createPlaylistSyncTables(db);
+    await _addCatalogReleaseColumns(db);
     final syncConflictColumns = await _tableColumns(
       db,
       'playlist_sync_conflicts',
@@ -2355,6 +2459,44 @@ class LocalDatabaseService {
     int version,
   ) async {
     final tables = await _tableNames(db);
+    if (version >= 12) {
+      await _requireTableColumns(
+        db,
+        table: 'listening_sessions',
+        requiredColumns: {
+          'session_id',
+          'year',
+          'day',
+          'track_key',
+          'listened_ms',
+          'completed',
+          if (version >= 13) ..._extendedListeningSessionColumns.keys,
+        },
+      );
+      await _requirePrimaryKey(
+        db,
+        table: 'listening_sessions',
+        columns: const ['session_id'],
+      );
+      await _requireTableColumns(
+        db,
+        table: 'listening_tracks',
+        requiredColumns: {
+          'year',
+          'track_key',
+          'title',
+          'artists_json',
+          'artist_browse_ids_json',
+          'genre',
+          if (version >= 13) ..._extendedListeningTrackColumns.keys,
+        },
+      );
+      await _requirePrimaryKey(
+        db,
+        table: 'listening_tracks',
+        columns: const ['year', 'track_key'],
+      );
+    }
     if (!tables.containsAll(const <String>{'local_tracks', 'playlists'})) {
       throw const FormatException(
         'La base de datos no contiene las tablas de biblioteca requeridas.',
@@ -2388,6 +2530,7 @@ class LocalDatabaseService {
       if (version >= 6) 'artist_browse_ids_json',
       if (version >= 8) 'catalog_key',
       if (version >= 11) 'audio_format_json',
+      if (version >= 13) ...{'album_browse_id', 'release_year'},
     };
     await _requireTableColumns(
       db,
@@ -2489,7 +2632,7 @@ class LocalDatabaseService {
     if (version < 8) {
       return;
     }
-    const syncColumns = <String, Set<String>>{
+    final syncColumns = <String, Set<String>>{
       'catalog_tracks': <String>{
         'track_key',
         'provider',
@@ -2498,6 +2641,7 @@ class LocalDatabaseService {
         'artists_json',
         'artist_browse_ids_json',
         'album',
+        if (version >= 13) ...{'album_browse_id', 'release_year'},
         'duration_ms',
         'thumbnail_url',
         'source_url',
@@ -2726,6 +2870,21 @@ class LocalDatabaseService {
     }
   }
 
+  Future<void> _addCatalogReleaseColumns(DatabaseExecutor db) async {
+    await _addColumnIfMissing(
+      db,
+      table: 'catalog_tracks',
+      column: 'album_browse_id',
+      definition: 'TEXT',
+    );
+    await _addColumnIfMissing(
+      db,
+      table: 'catalog_tracks',
+      column: 'release_year',
+      definition: 'INTEGER',
+    );
+  }
+
   Future<void> _createPlaylistSyncTables(DatabaseExecutor db) async {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS catalog_tracks (
@@ -2736,6 +2895,8 @@ class LocalDatabaseService {
         artists_json TEXT NOT NULL DEFAULT '[]',
         artist_browse_ids_json TEXT NOT NULL DEFAULT '[]',
         album TEXT,
+        album_browse_id TEXT,
+        release_year INTEGER,
         duration_ms INTEGER,
         thumbnail_url TEXT,
         source_url TEXT,
@@ -2874,10 +3035,11 @@ class LocalDatabaseService {
         '''
           INSERT INTO catalog_tracks (
             track_key, provider, provider_id, title, artists_json,
-            artist_browse_ids_json, album, duration_ms, thumbnail_url,
+            artist_browse_ids_json, album, album_browse_id, release_year,
+            duration_ms, thumbnail_url,
             source_url, metadata_source, metadata_updated_at
           )
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE NOT EXISTS (
             SELECT 1 FROM catalog_tracks WHERE track_key = ?
           )
@@ -2890,6 +3052,8 @@ class LocalDatabaseService {
           row['artists_json']?.toString() ?? '[]',
           row['artist_browse_ids_json']?.toString() ?? '[]',
           row['album'],
+          row['album_browse_id'],
+          row['release_year'],
           _nullableInt(row['duration_seconds']) == null
               ? null
               : _nullableInt(row['duration_seconds'])! * 1000,
@@ -3029,6 +3193,10 @@ class LocalDatabaseService {
   }
 
   Future<void> _createIndexes(DatabaseExecutor db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_listening_sessions_year_track '
+      'ON listening_sessions(year, track_key)',
+    );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_local_tracks_added_at '
       'ON local_tracks(added_at)',
@@ -3231,6 +3399,8 @@ CatalogTrack _catalogTrackFromRow(Map<String, Object?> row) {
     artists: _decodeStringList(row['artists_json']),
     artistBrowseIds: _decodeNullableStringList(row['artist_browse_ids_json']),
     album: row['album']?.toString(),
+    albumBrowseId: row['album_browse_id']?.toString(),
+    releaseYear: _nullableInt(row['release_year']),
     duration: durationMs == null ? null : Duration(milliseconds: durationMs),
     thumbnailUrl: row['thumbnail_url']?.toString(),
     sourceUrl: row['source_url']?.toString(),

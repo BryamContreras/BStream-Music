@@ -203,6 +203,8 @@ DeviceAudioTrack _desktopTrack({
         metadata.artist ??
         (parsedArtist == null || parsedArtist.isEmpty ? null : parsedArtist),
     album: metadata.album,
+    releaseYear: metadata.releaseYear,
+    genre: metadata.genre,
     duration: metadata.duration,
     folderId: 'folder:${_pathIdentity(parent)}',
     folderName: folderName.isEmpty ? 'Music' : folderName,
@@ -220,10 +222,13 @@ _DesktopAudioMetadata _readDesktopAudioMetadata(File file) {
     // would make a large local library unnecessarily expensive in memory.
     final metadata = readMetadata(file, getImage: false);
     final duration = metadata.duration;
+    final year = metadata.year?.year;
     return _DesktopAudioMetadata(
       title: _meaningfulMetadata(metadata.title),
       artist: _meaningfulMetadata(metadata.artist),
       album: _meaningfulMetadata(metadata.album),
+      releaseYear: year != null && year >= 1000 && year <= 9999 ? year : null,
+      genre: metadata.genres.map(_meaningfulMetadata).nonNulls.firstOrNull,
       duration: duration != null && duration > Duration.zero ? duration : null,
     );
   } catch (_) {
@@ -248,12 +253,16 @@ class _DesktopAudioMetadata {
     this.title,
     this.artist,
     this.album,
+    this.releaseYear,
+    this.genre,
     this.duration,
   });
 
   final String? title;
   final String? artist;
   final String? album;
+  final int? releaseYear;
+  final String? genre;
   final Duration? duration;
 }
 

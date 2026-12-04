@@ -574,6 +574,8 @@ List<CatalogPlaybackItem> playlistDownloadItems(
                   artists: local.artists,
                   artistBrowseIds: local.artistBrowseIds,
                   album: local.album,
+                  albumBrowseId: local.albumBrowseId,
+                  releaseYear: local.releaseYear,
                   duration: local.duration,
                   thumbnailUrl: local.thumbnailUrl,
                   catalogThumbnailUrl: local.catalogThumbnailUrl,

@@ -14,6 +14,9 @@ class DeviceAudioTrack {
     required this.folderName,
     this.artist,
     this.album,
+    this.albumBrowseId,
+    this.releaseYear,
+    this.genre,
     this.duration,
     this.displayName,
     this.mimeType,
@@ -29,6 +32,9 @@ class DeviceAudioTrack {
   final String folderName;
   final String? artist;
   final String? album;
+  final String? albumBrowseId;
+  final int? releaseYear;
+  final String? genre;
   final Duration? duration;
   final String? displayName;
   final String? mimeType;
@@ -57,11 +63,15 @@ class DeviceAudioTrack {
       addedAt: addedAt ?? DateTime.now(),
       duration: duration,
       album: album,
+      albumBrowseId: albumBrowseId,
+      releaseYear: releaseYear,
+      genre: genre,
       thumbnailUrl: artworkSource,
       artists: normalizedArtist == null || normalizedArtist.isEmpty
           ? const <String>[]
           : <String>[normalizedArtist],
       isExternal: true,
+      isDeviceLibraryTrack: true,
     );
   }
 
@@ -74,6 +84,9 @@ class DeviceAudioTrack {
             title == other.title &&
             artist == other.artist &&
             album == other.album &&
+            albumBrowseId == other.albumBrowseId &&
+            releaseYear == other.releaseYear &&
+            genre == other.genre &&
             duration == other.duration &&
             folderId == other.folderId &&
             folderName == other.folderName &&
@@ -89,6 +102,9 @@ class DeviceAudioTrack {
     title,
     artist,
     album,
+    albumBrowseId,
+    releaseYear,
+    genre,
     duration,
     folderId,
     folderName,

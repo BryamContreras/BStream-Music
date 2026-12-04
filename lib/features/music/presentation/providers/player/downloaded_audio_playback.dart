@@ -38,6 +38,8 @@ extension _DownloadedAudioPlayback on PlayerController {
       catalogThumbnailUrl: local.catalogThumbnailUrl,
       duration: local.duration,
       album: local.album,
+      albumBrowseId: local.albumBrowseId,
+      releaseYear: local.releaseYear,
       artists: local.artists,
       artistBrowseIds: local.artistBrowseIds,
       metadataSource: local.metadataSource,
@@ -71,6 +73,8 @@ extension _DownloadedAudioPlayback on PlayerController {
   ]) {
     format ??= local.audioFormat;
     return catalog.withoutAudioTransport().copyWith(
+      albumBrowseId: catalog.albumBrowseId ?? local.albumBrowseId,
+      releaseYear: catalog.releaseYear ?? local.releaseYear,
       streamUrl: File(local.filePath).uri.toString(),
       streamExtension: p.extension(local.filePath).replaceFirst('.', ''),
       streamCodec: format?.codec,

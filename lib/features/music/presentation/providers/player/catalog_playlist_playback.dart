@@ -106,6 +106,8 @@ TrackInfo trackInfoFromCatalogTrack(CatalogTrack track, {String? videoId}) {
     artists: artists,
     artistBrowseIds: track.artistBrowseIds,
     album: track.album,
+    albumBrowseId: track.albumBrowseId,
+    releaseYear: track.releaseYear,
     duration: track.duration,
     thumbnailUrl: track.thumbnailUrl,
     catalogThumbnailUrl: track.thumbnailUrl,

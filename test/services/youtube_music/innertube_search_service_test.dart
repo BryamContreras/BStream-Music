@@ -2105,6 +2105,7 @@ void main() {
               body: jsonEncode({
                 ..._albumDetailPayload(
                   title: 'Continued album',
+                  releaseYear: 1995,
                   artists: const ['Header artist'],
                   tracks: [
                     _songRenderer(
@@ -2144,6 +2145,11 @@ void main() {
             songs.map((song) => song.album),
             everyElement('Continued album'),
           );
+          expect(
+            songs.map((song) => song.albumBrowseId),
+            everyElement('MPREb_album123'),
+          );
+          expect(songs.map((song) => song.releaseYear), everyElement(1995));
           expect(
             songs.map((song) => song.artists),
             everyElement(equals(const ['Header artist'])),
@@ -2281,6 +2287,7 @@ void main() {
           body: jsonEncode(
             _albumDetailPayload(
               title: 'Morning Glory',
+              releaseYear: 1995,
               artists: const ['Oasis'],
               tracks: [
                 inheritedTrack,
@@ -2311,9 +2318,12 @@ void main() {
         expect(songs.first.videoId, 'albumtrk001');
         expect(songs.first.artists, const ['Oasis']);
         expect(songs.first.album, 'Morning Glory');
+        expect(songs.first.albumBrowseId, 'MPREb_album123');
+        expect(songs.first.releaseYear, 1995);
         expect(songs.first.duration, const Duration(minutes: 4, seconds: 19));
         expect(songs.last.artists, const ['Oasis', 'Guest']);
         expect(songs.last.album, 'Special edition');
+        expect(songs.last.releaseYear, isNull);
 
         expect(transport.getRequests, hasLength(1));
         expect(transport.requests, hasLength(1));
@@ -3727,6 +3737,7 @@ Map<String, Object> _searchPayload(List<Map<String, Object>> items) {
 
 Map<String, Object> _albumDetailPayload({
   required String title,
+  int? releaseYear,
   required List<String> artists,
   required List<Map<String, Object>> tracks,
   List<Map<String, Object>> relatedTracks = const [],
@@ -3748,6 +3759,14 @@ Map<String, Object> _albumDetailPayload({
           ],
         },
         'straplineTextOne': {'runs': artistRuns},
+        if (releaseYear != null)
+          'subtitle': {
+            'runs': [
+              {'text': 'Album'},
+              {'text': ' • '},
+              {'text': '$releaseYear'},
+            ],
+          },
       },
     },
     'contents': {

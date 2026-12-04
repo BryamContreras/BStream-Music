@@ -6,6 +6,7 @@ class InnerTubeSong {
     List<String?>? artistBrowseIds,
     this.album,
     this.albumBrowseId,
+    this.releaseYear,
     this.duration,
     this.thumbnailUrl,
   }) : artists = List.unmodifiable(artists),
@@ -23,6 +24,7 @@ class InnerTubeSong {
   final List<String?> artistBrowseIds;
   final String? album;
   final String? albumBrowseId;
+  final int? releaseYear;
   final Duration? duration;
   final String? thumbnailUrl;
 
@@ -41,6 +43,7 @@ class InnerTubeSong {
             _listsEqual(artistBrowseIds, other.artistBrowseIds) &&
             album == other.album &&
             albumBrowseId == other.albumBrowseId &&
+            releaseYear == other.releaseYear &&
             duration == other.duration &&
             thumbnailUrl == other.thumbnailUrl;
   }
@@ -53,6 +56,7 @@ class InnerTubeSong {
     Object.hashAll(artistBrowseIds),
     album,
     albumBrowseId,
+    releaseYear,
     duration,
     thumbnailUrl,
   );

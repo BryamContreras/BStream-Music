@@ -65,6 +65,8 @@ abstract final class RemotePlaybackSourceFactory {
         catalogThumbnailUrl: track.catalogThumbnailUrl,
         duration: track.duration,
         album: track.album,
+        albumBrowseId: track.albumBrowseId,
+        releaseYear: track.releaseYear,
         artists: track.artists,
         artistBrowseIds: track.artistBrowseIds,
         metadataSource: track.metadataSource,

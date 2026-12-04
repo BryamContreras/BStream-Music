@@ -44,6 +44,9 @@ class PlaybackSessionEntry {
         'local': <String, Object?>{
           ...LocalTrackModel.fromEntity(localTrack).toMap(),
           'is_external': localTrack.isExternal,
+          if (localTrack.isExternal)
+            'is_device_library_track': localTrack.isDeviceLibraryTrack,
+          if (localTrack.genre != null) 'genre': localTrack.genre,
           'duration_us': localTrack.duration?.inMicroseconds,
         },
       if (remoteTrack != null)
@@ -59,6 +62,7 @@ class PlaybackSessionEntry {
           'extractor': remoteTrack.extractor,
           'album': remoteTrack.album,
           'album_browse_id': remoteTrack.albumBrowseId,
+          'release_year': remoteTrack.releaseYear,
           'view_count': remoteTrack.viewCount,
           'artists': remoteTrack.artists,
           'artist_browse_ids': remoteTrack.artistBrowseIds,
@@ -67,7 +71,10 @@ class PlaybackSessionEntry {
     };
   }
 
-  static PlaybackSessionEntry fromJson(Object? value) {
+  static PlaybackSessionEntry fromJson(
+    Object? value, {
+    bool legacyDeviceQueue = false,
+  }) {
     final map = _objectMap(value);
     final localValue = map['local'];
     final remoteValue = map['remote'];
@@ -79,10 +86,21 @@ class PlaybackSessionEntry {
       _requiredString(fields, 'file_path');
       _string(fields, 'title');
       _string(fields, 'artist');
-      local = LocalTrackModel.fromMap(fields).copyWith(
-        isExternal: _boolean(fields, 'is_external', fallback: false),
-        duration: _optionalDuration(fields['duration_us']),
-      );
+      final external = _boolean(fields, 'is_external', fallback: false);
+      final deviceLibrary =
+          external &&
+          _boolean(
+            fields,
+            'is_device_library_track',
+            fallback: legacyDeviceQueue,
+          );
+      local = LocalTrackModel.fromMap(fields, useArtistFallback: !deviceLibrary)
+          .copyWith(
+            isExternal: external,
+            isDeviceLibraryTrack: deviceLibrary,
+            genre: _optionalString(fields, 'genre'),
+            duration: _optionalDuration(fields['duration_us']),
+          );
     }
     if (remoteValue != null) {
       final fields = _objectMap(remoteValue);
@@ -252,8 +270,21 @@ class SharedPreferencesPlaybackSessionStore implements PlaybackSessionStore {
       final encoded = jsonEncode(queue['entries']);
       final revision = _requiredString(queue, 'revision');
       if (_queueRevision(encoded) != revision) return null;
+      // Old queue entries used the same external flag for device music and
+      // Android file intents. Only the in-app music browser used this source.
+      final initialCursor = queue['initialCursor'];
+      final initialSource = initialCursor is Map
+          ? initialCursor['localSourceId']
+          : null;
+      final deviceQueue =
+          initialSource is String && initialSource.startsWith('device-local:');
       final entries = (queue['entries']! as List)
-          .map(PlaybackSessionEntry.fromJson)
+          .map(
+            (entry) => PlaybackSessionEntry.fromJson(
+              entry,
+              legacyDeviceQueue: deviceQueue,
+            ),
+          )
           .toList(growable: false);
       if (entries.isEmpty) return null;
       final storedCursor = prefs.get(cursorPreferenceKey);

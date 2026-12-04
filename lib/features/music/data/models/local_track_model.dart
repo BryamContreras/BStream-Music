@@ -17,6 +17,8 @@ class LocalTrackModel extends LocalTrack {
     super.thumbnailPath,
     super.duration,
     super.album,
+    super.albumBrowseId,
+    super.releaseYear,
     super.artists,
     super.artistBrowseIds,
     super.metadataSource,
@@ -26,7 +28,10 @@ class LocalTrackModel extends LocalTrack {
     super.audioFormat,
   });
 
-  factory LocalTrackModel.fromMap(Map<String, Object?> map) {
+  factory LocalTrackModel.fromMap(
+    Map<String, Object?> map, {
+    bool useArtistFallback = true,
+  }) {
     return LocalTrackModel(
       id: map['id']! as String,
       title: map['title']! as String,
@@ -39,7 +44,12 @@ class LocalTrackModel extends LocalTrack {
       thumbnailPath: map['thumbnail_path'] as String?,
       duration: _duration(map['duration_seconds']),
       album: map['album'] as String?,
-      artists: _artists(map['artists_json'], map['artist'] as String),
+      albumBrowseId: map['album_browse_id'] as String?,
+      releaseYear: _releaseYear(map['release_year']),
+      artists: _artists(
+        map['artists_json'],
+        useArtistFallback ? map['artist'] as String : '',
+      ),
       artistBrowseIds: _artistBrowseIds(map['artist_browse_ids_json']),
       metadataSource: _metadataSource(map['metadata_source']),
       sourceId: map['source_id'] as String?,
@@ -62,6 +72,8 @@ class LocalTrackModel extends LocalTrack {
       thumbnailPath: track.thumbnailPath,
       duration: track.duration,
       album: track.album,
+      albumBrowseId: track.albumBrowseId,
+      releaseYear: track.releaseYear,
       artists: track.artists,
       artistBrowseIds: track.artistBrowseIds,
       metadataSource: track.metadataSource,
@@ -84,6 +96,8 @@ class LocalTrackModel extends LocalTrack {
       'thumbnail_path': thumbnailPath,
       'duration_seconds': duration?.inSeconds,
       'album': album,
+      'album_browse_id': albumBrowseId,
+      'release_year': releaseYear,
       'artists_json': jsonEncode(artists),
       'artist_browse_ids_json': jsonEncode(artistBrowseIds),
       'metadata_source': metadataSource.name,
@@ -115,6 +129,11 @@ class LocalTrackModel extends LocalTrack {
         ? value.toInt()
         : int.tryParse(value.toString());
     return seconds == null ? null : Duration(seconds: seconds);
+  }
+
+  static int? _releaseYear(Object? value) {
+    final year = int.tryParse(value?.toString() ?? '');
+    return year != null && year >= 1000 && year <= 9999 ? year : null;
   }
 
   static DateTime? _date(Object? value) {

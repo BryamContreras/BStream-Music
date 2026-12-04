@@ -44,6 +44,8 @@ abstract final class PlaybackHistoryTrackFactory {
       artists: PlaybackIdentity.canonicalArtists(track.artists, track.artist),
       artistBrowseIds: List<String?>.unmodifiable(track.artistBrowseIds),
       album: PlaybackIdentity.optionalText(track.album ?? snapshot.album),
+      albumBrowseId: PlaybackIdentity.optionalText(track.albumBrowseId),
+      releaseYear: track.releaseYear,
       thumbnailUrl:
           PlaybackIdentity.optionalText(track.catalogThumbnailUrl) ??
           PlaybackIdentity.optionalText(track.thumbnailUrl) ??
@@ -61,8 +63,12 @@ abstract final class PlaybackHistoryTrackFactory {
     required String? queueSourceId,
     required String? playlistId,
     required bool isFavorite,
+    TrackInfo? catalog,
+    String? catalogQueueEntryId,
+    PlaybackEventSource? sourceOverride,
   }) {
-    if (track.isExternal || snapshot.isRemote) {
+    if ((track.isExternal && !track.isDeviceLibraryTrack) ||
+        snapshot.isRemote) {
       return null;
     }
     final snapshotTrackId = snapshot.trackId?.trim();
@@ -75,29 +81,43 @@ abstract final class PlaybackHistoryTrackFactory {
     final sourceUrl = PlaybackIdentity.optionalText(track.sourceUrl);
     return PlaybackHistoryTrack(
       logicalKey:
+          catalogQueueEntryId ??
           'local:$playRequestId:${queueSourceId ?? ''}:$queueIndex:${track.id}',
       trackId: track.id,
       videoId: PlaybackIdentity.canonicalYoutubeVideoId(
-        id: sourceId,
-        url: sourceUrl,
+        id: sourceId ?? catalog?.id,
+        url: sourceUrl ?? catalog?.url,
       ),
       title: PlaybackIdentity.nonEmpty(
         track.title,
         fallback: snapshot.title ?? track.id,
       ),
-      artists: PlaybackIdentity.canonicalArtists(track.artists, track.artist),
+      artists: PlaybackIdentity.canonicalArtists(
+        track.artists,
+        track.isDeviceLibraryTrack ? '' : track.artist,
+      ),
       artistBrowseIds: List<String?>.unmodifiable(track.artistBrowseIds),
-      album: PlaybackIdentity.optionalText(track.album ?? snapshot.album),
+      album: PlaybackIdentity.optionalText(
+        track.album ?? catalog?.album ?? snapshot.album,
+      ),
+      albumBrowseId: PlaybackIdentity.optionalText(
+        track.albumBrowseId ?? catalog?.albumBrowseId,
+      ),
+      genre: track.genre,
+      releaseYear: track.releaseYear ?? catalog?.releaseYear,
       thumbnailUrl:
           PlaybackIdentity.optionalText(track.catalogThumbnailUrl) ??
           PlaybackIdentity.optionalText(track.thumbnailUrl) ??
           PlaybackIdentity.optionalText(track.thumbnailPath) ??
           PlaybackIdentity.optionalText(snapshot.thumbnailUrl),
       duration: track.duration ?? snapshot.duration,
-      source: sourceId != null || sourceUrl != null
-          ? PlaybackEventSource.downloaded
-          : PlaybackEventSource.local,
-      localTrackId: track.id,
+      source: track.isDeviceLibraryTrack
+          ? PlaybackEventSource.external
+          : sourceOverride ??
+                (sourceId != null || sourceUrl != null
+                    ? PlaybackEventSource.downloaded
+                    : PlaybackEventSource.local),
+      localTrackId: track.isDeviceLibraryTrack ? null : track.id,
       playlistId: playlistId,
       isFavorite: isFavorite,
     );

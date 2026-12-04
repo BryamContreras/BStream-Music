@@ -83,6 +83,9 @@ TrackInfo _mergeTrackInfo(TrackInfo base, TrackInfo resolved) {
     albumBrowseId: preserveMusicMetadata
         ? _preferredOptionalText(base.albumBrowseId, resolved.albumBrowseId)
         : _preferredOptionalText(resolved.albumBrowseId, base.albumBrowseId),
+    releaseYear: preserveMusicMetadata
+        ? base.releaseYear ?? resolved.releaseYear
+        : resolved.releaseYear ?? base.releaseYear,
     viewCount: resolved.viewCount ?? base.viewCount,
     httpHeaders: hasResolvedTransport
         ? resolved.httpHeaders
@@ -581,6 +584,7 @@ class RemoteTrackResolver {
       extractor: track.extractor,
       album: track.album,
       albumBrowseId: track.albumBrowseId,
+      releaseYear: track.releaseYear,
       viewCount: track.viewCount,
       httpHeaders: track.httpHeaders,
       artists: track.artists,

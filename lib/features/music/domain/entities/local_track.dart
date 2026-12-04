@@ -14,6 +14,9 @@ class LocalTrack {
     this.thumbnailPath,
     this.duration,
     this.album,
+    this.albumBrowseId,
+    this.releaseYear,
+    this.genre,
     this.artists = const [],
     this.artistBrowseIds = const [],
     this.metadataSource = TrackMetadataSource.youtube,
@@ -21,6 +24,7 @@ class LocalTrack {
     this.lastPlayedAt,
     this.lastPlayedPlaylistId,
     this.isExternal = false,
+    this.isDeviceLibraryTrack = false,
     this.audioFormat,
   });
 
@@ -35,6 +39,9 @@ class LocalTrack {
   final String? thumbnailPath;
   final Duration? duration;
   final String? album;
+  final String? albumBrowseId;
+  final int? releaseYear;
+  final String? genre;
   final List<String> artists;
   final List<String?> artistBrowseIds;
   final TrackMetadataSource metadataSource;
@@ -42,8 +49,11 @@ class LocalTrack {
   final DateTime? lastPlayedAt;
   final String? lastPlayedPlaylistId;
 
-  /// True for a transient track opened from Android outside BStream's library.
+  /// True for transient audio outside BStream's managed downloads.
   final bool isExternal;
+
+  /// The user selected this track from the in-app device music catalog.
+  final bool isDeviceLibraryTrack;
 
   /// The format of the downloaded payload, recorded when it was resolved.
   /// Catalog refreshes must never replace it with a different stream's format.
@@ -61,6 +71,9 @@ class LocalTrack {
     String? thumbnailPath,
     Duration? duration,
     String? album,
+    String? albumBrowseId,
+    int? releaseYear,
+    String? genre,
     List<String>? artists,
     List<String?>? artistBrowseIds,
     TrackMetadataSource? metadataSource,
@@ -68,6 +81,7 @@ class LocalTrack {
     DateTime? lastPlayedAt,
     String? lastPlayedPlaylistId,
     bool? isExternal,
+    bool? isDeviceLibraryTrack,
     AudioFormatDetails? audioFormat,
   }) {
     return LocalTrack(
@@ -82,6 +96,9 @@ class LocalTrack {
       thumbnailPath: thumbnailPath ?? this.thumbnailPath,
       duration: duration ?? this.duration,
       album: album ?? this.album,
+      albumBrowseId: albumBrowseId ?? this.albumBrowseId,
+      releaseYear: releaseYear ?? this.releaseYear,
+      genre: genre ?? this.genre,
       artists: artists ?? this.artists,
       artistBrowseIds: artistBrowseIds ?? this.artistBrowseIds,
       metadataSource: metadataSource ?? this.metadataSource,
@@ -89,6 +106,7 @@ class LocalTrack {
       lastPlayedAt: lastPlayedAt ?? this.lastPlayedAt,
       lastPlayedPlaylistId: lastPlayedPlaylistId ?? this.lastPlayedPlaylistId,
       isExternal: isExternal ?? this.isExternal,
+      isDeviceLibraryTrack: isDeviceLibraryTrack ?? this.isDeviceLibraryTrack,
       audioFormat: audioFormat ?? this.audioFormat,
     );
   }

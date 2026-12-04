@@ -11,6 +11,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 
 void main() {
+  test('mid-song buffering is visible during the whole stall', () async {
+    final backend = _FakeMediaKitBackend();
+    final service = MediaKitPlayerService(backend: backend);
+    addTearDown(service.dispose);
+    await _playAndComplete(service, backend, 'buffered');
+    backend.bufferings.add(true);
+    await _drainEvents();
+    expect(service.currentSnapshot.isBuffering, isTrue);
+    backend.emitPosition(const Duration(seconds: 4));
+    await _drainEvents();
+    expect(service.currentSnapshot.isBuffering, isTrue);
+    backend.bufferings.add(false);
+    await _drainEvents();
+    expect(service.currentSnapshot.isBuffering, isFalse);
+    expect(service.currentSnapshot.status, PlayerStatus.playing);
+  });
+
   group('restored playback position', () {
     const position = Duration(seconds: 42, milliseconds: 250);
     for (final localQueue in [false, true]) {

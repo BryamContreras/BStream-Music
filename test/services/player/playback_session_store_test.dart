@@ -17,6 +17,64 @@ void main() {
   });
 
   test(
+    'restores device music tags and preserves missing artist credits',
+    () async {
+      final device = LocalTrack(
+        id: 'device-file:untitled',
+        title: 'Instrumental',
+        artist: 'Unknown',
+        filePath: '/music/untitled.mp3',
+        addedAt: DateTime(2026),
+        isExternal: true,
+        isDeviceLibraryTrack: true,
+        genre: 'Jazz',
+        album: 'Test album',
+        albumBrowseId: 'ios-album:12',
+        releaseYear: 1999,
+      );
+      final store = SharedPreferencesPlaybackSessionStore();
+      await store.write(_session([PlaybackSessionEntry(local: device)]));
+      final restored = (await store.read())!.entries.single.local!;
+      expect(restored.isDeviceLibraryTrack, isTrue);
+      expect(restored.genre, 'Jazz');
+      expect(restored.album, 'Test album');
+      expect(restored.albumBrowseId, 'ios-album:12');
+      expect(restored.releaseYear, 1999);
+      expect(restored.artists, isEmpty);
+    },
+  );
+
+  test(
+    'legacy external entries only count when selected in the device library',
+    () {
+      final entry = PlaybackSessionEntry(
+        local: _local('music').copyWith(isExternal: true),
+      ).toJson();
+      final fields = entry['local']! as Map<String, Object?>;
+      fields.remove('is_device_library_track');
+      expect(
+        PlaybackSessionEntry.fromJson(entry).local!.isDeviceLibraryTrack,
+        isFalse,
+      );
+      expect(
+        PlaybackSessionEntry.fromJson(
+          entry,
+          legacyDeviceQueue: true,
+        ).local!.isDeviceLibraryTrack,
+        isTrue,
+      );
+      fields['is_device_library_track'] = false;
+      expect(
+        PlaybackSessionEntry.fromJson(
+          entry,
+          legacyDeviceQueue: true,
+        ).local!.isDeviceLibraryTrack,
+        isFalse,
+      );
+    },
+  );
+
+  test(
     'restores a mixed queue, exact cursor and catalog metadata only',
     () async {
       final local = _local('download').copyWith(
@@ -30,6 +88,8 @@ void main() {
         ),
       );
       final remote = _remote('catalog').copyWith(
+        albumBrowseId: 'MPREalbum001',
+        releaseYear: 1998,
         streamUrl: 'https://expired.example/audio?signature=private',
         streamSource: 'jiosaavn',
         streamCodec: 'aac',
@@ -72,6 +132,8 @@ void main() {
         'catalog',
         'catalog',
       ]);
+      expect(restored.entries.first.remote?.albumBrowseId, 'MPREalbum001');
+      expect(restored.entries.first.remote?.releaseYear, 1998);
       expect(restored.currentIndex, 1);
       expect(restored.position, session.position);
       expect(restored.shuffleEnabled, isTrue);

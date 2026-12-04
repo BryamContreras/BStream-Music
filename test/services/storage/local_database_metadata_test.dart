@@ -137,7 +137,7 @@ void main() {
     final database = await service.database;
     final versionRows = await database.rawQuery('PRAGMA user_version');
     expect(versionRows.single['user_version'], AppConstants.databaseVersion);
-    expect(AppConstants.databaseVersion, 11);
+    expect(AppConstants.databaseVersion, 13);
 
     final tableInfo = await database.rawQuery(
       'PRAGMA table_info(local_tracks)',
@@ -177,6 +177,8 @@ void main() {
       artist: 'Artist One, Artist Two',
       artists: const ['Artist One', 'Artist Two'],
       album: 'InnerTube album',
+      albumBrowseId: 'MPREtestalbum',
+      releaseYear: 2024,
       filePath: p.join(directory.path, 'new-track.m4a'),
       addedAt: DateTime.utc(2026, 8, 13),
       sourceUrl: 'https://www.youtube.com/watch?v=abcdefghijk',
@@ -207,6 +209,20 @@ void main() {
     );
     final savedRow = savedRows.single;
     expect(savedRow['album'], 'InnerTube album');
+    expect(savedRow['album_browse_id'], 'MPREtestalbum');
+    expect(savedRow['release_year'], 2024);
+    final savedTrack = (await service.getLocalTracks()).firstWhere(
+      (track) => track.id == downloadedTrack.id,
+    );
+    expect(savedTrack.albumBrowseId, 'MPREtestalbum');
+    expect(savedTrack.releaseYear, 2024);
+    await service.linkCatalogDownload(
+      videoId: 'abcdefghijk',
+      localTrackId: downloadedTrack.id,
+    );
+    final catalog = await service.resolveCatalogTrack(videoId: 'abcdefghijk');
+    expect(catalog?.albumBrowseId, 'MPREtestalbum');
+    expect(catalog?.releaseYear, 2024);
     expect(jsonDecode(savedRow['artists_json']! as String), const [
       'Artist One',
       'Artist Two',

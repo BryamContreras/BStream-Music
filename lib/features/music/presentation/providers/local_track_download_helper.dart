@@ -204,6 +204,8 @@ class LocalTrackDownloadHelper {
       catalogThumbnailUrl: track.catalogThumbnailUrl,
       duration: track.duration,
       album: track.album,
+      albumBrowseId: track.albumBrowseId,
+      releaseYear: track.releaseYear,
       artists: track.artists,
       artistBrowseIds: track.artistBrowseIds,
       metadataSource: track.metadataSource,
@@ -506,6 +508,8 @@ class LocalTrackDownloadHelper {
         thumbnailPath: savedThumbnail?.path ?? staleMatch?.thumbnailPath,
         duration: metadataTrack.duration,
         album: metadataTrack.album,
+        albumBrowseId: metadataTrack.albumBrowseId ?? staleMatch?.albumBrowseId,
+        releaseYear: metadataTrack.releaseYear ?? staleMatch?.releaseYear,
         artists: _artistsForPersistence(metadataTrack),
         artistBrowseIds: metadataTrack.artistBrowseIds,
         metadataSource: metadataTrack.metadataSource,
@@ -770,6 +774,12 @@ class LocalTrackDownloadHelper {
           ? metadata.duration ?? existing.duration
           : existing.duration ?? metadata.duration,
       album: nextAlbum,
+      albumBrowseId: incomingIsCanonical
+          ? metadata.albumBrowseId ?? existing.albumBrowseId
+          : existing.albumBrowseId ?? metadata.albumBrowseId,
+      releaseYear: incomingIsCanonical
+          ? metadata.releaseYear ?? existing.releaseYear
+          : existing.releaseYear ?? metadata.releaseYear,
       artists: nextArtists,
       artistBrowseIds: nextArtistBrowseIds,
       metadataSource: incomingIsCanonical
@@ -820,6 +830,8 @@ class LocalTrackDownloadHelper {
         left.thumbnailPath == right.thumbnailPath &&
         left.duration == right.duration &&
         left.album == right.album &&
+        left.albumBrowseId == right.albumBrowseId &&
+        left.releaseYear == right.releaseYear &&
         _sameStrings(left.artists, right.artists) &&
         _sameNullableStrings(left.artistBrowseIds, right.artistBrowseIds) &&
         left.metadataSource == right.metadataSource &&

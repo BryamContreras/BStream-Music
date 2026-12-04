@@ -15,6 +15,8 @@ class CatalogTrack {
     this.artists = const <String>[],
     this.artistBrowseIds = const <String?>[],
     this.album,
+    this.albumBrowseId,
+    this.releaseYear,
     this.duration,
     this.thumbnailUrl,
     this.sourceUrl,
@@ -26,6 +28,8 @@ class CatalogTrack {
     List<String> artists = const <String>[],
     List<String?> artistBrowseIds = const <String?>[],
     String? album,
+    String? albumBrowseId,
+    int? releaseYear,
     Duration? duration,
     String? thumbnailUrl,
     String? sourceUrl,
@@ -42,6 +46,8 @@ class CatalogTrack {
       artists: artists,
       artistBrowseIds: artistBrowseIds,
       album: album,
+      albumBrowseId: albumBrowseId,
+      releaseYear: releaseYear,
       duration: duration,
       thumbnailUrl: thumbnailUrl,
       sourceUrl: sourceUrl,
@@ -54,6 +60,8 @@ class CatalogTrack {
     List<String> artists = const <String>[],
     List<String?> artistBrowseIds = const <String?>[],
     String? album,
+    String? albumBrowseId,
+    int? releaseYear,
     Duration? duration,
     String? thumbnailUrl,
     String? sourceUrl,
@@ -74,6 +82,8 @@ class CatalogTrack {
       artists: artists,
       artistBrowseIds: artistBrowseIds,
       album: album,
+      albumBrowseId: albumBrowseId,
+      releaseYear: releaseYear,
       duration: duration,
       thumbnailUrl: thumbnailUrl,
       sourceUrl: sourceUrl,
@@ -87,6 +97,8 @@ class CatalogTrack {
   final List<String> artists;
   final List<String?> artistBrowseIds;
   final String? album;
+  final String? albumBrowseId;
+  final int? releaseYear;
   final Duration? duration;
   final String? thumbnailUrl;
   final String? sourceUrl;

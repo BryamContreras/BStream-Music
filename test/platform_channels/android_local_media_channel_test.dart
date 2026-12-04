@@ -24,6 +24,9 @@ void main() {
                 'title': 'Song',
                 'artist': 'Artist',
                 'album': 'Album',
+                'albumId': 'android-album:external_primary:7',
+                'releaseYear': 2002,
+                'genre': ' Jazz ',
                 'durationMs': 125000,
                 'mimeType': 'audio/flac',
                 'relativePath': 'Music/Album/',
@@ -61,6 +64,13 @@ void main() {
     expect(track.title, 'Song');
     expect(track.artist, 'Artist');
     expect(track.album, 'Album');
+    expect(track.albumBrowseId, 'android-album:external_primary:7');
+    expect(track.releaseYear, 2002);
+    final local = track.toTransientLocalTrack(unknownArtist: 'Unknown');
+    expect(local.isDeviceLibraryTrack, isTrue);
+    expect(local.albumBrowseId, track.albumBrowseId);
+    expect(local.releaseYear, 2002);
+    expect(local.copyWith(title: 'New title').genre, 'Jazz');
     expect(track.duration, const Duration(seconds: 125));
     expect(track.folderId, 'external_primary:music/album');
     expect(track.folderName, 'Album');
@@ -82,11 +92,15 @@ void main() {
           'uri': 'content://media/external/audio/media/7',
           'displayName': 'Unknown title.mp3',
           'artist': '<unknown>',
+          'genre': '<unknown>',
+          'releaseYear': 0,
           'relativePath': 'Download/Concerts/',
         });
 
     expect(track.title, 'Unknown title');
     expect(track.artist, isNull);
+    expect(track.genre, isNull);
+    expect(track.releaseYear, isNull);
     expect(track.folderName, 'Concerts');
     expect(track.duration, isNull);
   });

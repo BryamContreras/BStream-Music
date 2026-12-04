@@ -4,6 +4,7 @@ import 'package:bstream_music/core/constants/app_constants.dart';
 import 'package:bstream_music/features/music/domain/entities/catalog_track.dart';
 import 'package:bstream_music/features/music/domain/entities/local_track.dart';
 import 'package:bstream_music/features/music/domain/entities/playlist.dart';
+import 'package:bstream_music/services/recommendations/recommendation_storage_models.dart';
 import 'package:bstream_music/services/storage/backup_service.dart';
 import 'package:bstream_music/services/storage/library_operation_coordinator.dart';
 import 'package:bstream_music/services/storage/local_database_service.dart';
@@ -68,6 +69,102 @@ void main() {
     await coordinator.dispose();
     await sandbox.delete(recursive: true);
   });
+
+  test(
+    'ZIP restore retains annual listening after recommendation events expire',
+    () async {
+      for (final year in [2026, 2027]) {
+        final start = DateTime(year, 1, 1, 12);
+        await source.recordPlaybackEvent(
+          PlaybackEvent(
+            sessionId: 'session-$year',
+            trackId: 'song-$year',
+            title: 'Song $year',
+            artists: ['Artist $year'],
+            album: 'Album $year',
+            albumBrowseId: 'album-$year',
+            releaseYear: 2008,
+            durationMs: 120000,
+            source: PlaybackEventSource.streaming,
+            startedAt: start,
+            playedAt: start.add(const Duration(minutes: 2)),
+            startTimezoneOffsetMinutes: start.timeZoneOffset.inMinutes,
+            listenedMs: 120000,
+            completed: true,
+            sessionEnded: true,
+          ),
+        );
+        await source.recordDeviceListeningEvent(
+          PlaybackEvent(
+            sessionId: 'skip-$year',
+            trackId: 'local-$year',
+            title: 'Local song',
+            artists: const ['Local artist'],
+            releaseYear: 2012,
+            album: 'Local album',
+            durationMs: 180000,
+            source: PlaybackEventSource.external,
+            startedAt: start,
+            playedAt: start.add(const Duration(seconds: 5)),
+            startTimezoneOffsetMinutes: start.timeZoneOffset.inMinutes,
+            listenedMs: 5000,
+            completed: false,
+            qualified: false,
+            skipped: true,
+            sessionEnded: true,
+          ),
+        );
+      }
+      await source.prunePlaybackEvents(now: DateTime(2030));
+      final archive = await BackupService(source, coordinator).createBackupFile(
+        mediaRoot: sourceMedia,
+        outputPath: p.join(sandbox.path, 'listening.zip'),
+      );
+      await target.initialize();
+      await BackupService(
+        target,
+        coordinator,
+      ).restoreBackupFile(backupPath: archive.path, mediaRoot: targetMedia);
+      expect(await target.getListeningYears(), [2027, 2026]);
+      for (final year in [2026, 2027]) {
+        final stats = await target.getListeningStatistics(year);
+        expect(stats.playCount, 1);
+        expect(stats.sessionCount, 2);
+        expect(stats.skipCount, 1);
+        expect(stats.completedCount, 1);
+        expect(stats.listenedMs, 125000);
+        expect(stats.topTracks.single.title, 'Song $year');
+        expect(stats.topArtists.single.name, 'Artist $year');
+        final db = await target.database;
+        final session = (await db.query(
+          'listening_sessions',
+          where: 'session_id = ?',
+          whereArgs: ['session-$year'],
+        )).single;
+        final start = DateTime(year, 1, 1, 12);
+        expect(session['started_at'], start.toUtc().toIso8601String());
+        expect(
+          session['played_at'],
+          start.add(const Duration(minutes: 2)).toUtc().toIso8601String(),
+        );
+        expect(
+          session['start_timezone_offset_minutes'],
+          start.timeZoneOffset.inMinutes,
+        );
+        expect(session['duration_ms'], 120000);
+        expect(session['source'], 'streaming');
+        expect(session['session_ended'], 1);
+        final song = (await db.query(
+          'listening_tracks',
+          where: 'year = ? AND title = ?',
+          whereArgs: [year, 'Song $year'],
+        )).single;
+        expect(song['album'], 'Album $year');
+        expect(song['album_browse_id'], 'album-$year');
+        expect(song['release_year'], 2008);
+      }
+    },
+  );
 
   test(
     'ZIP restore keeps a custom playlist cover under the new media root',

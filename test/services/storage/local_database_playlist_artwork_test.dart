@@ -53,7 +53,7 @@ void main() {
         (await service.database).getVersion(),
         completion(AppConstants.databaseVersion),
       );
-      expect(AppConstants.databaseVersion, 11);
+      expect(AppConstants.databaseVersion, 13);
       expect(migrated.name, original.name);
       expect(migrated.trackIds, original.trackIds);
       expect(migrated.createdAt, original.createdAt);

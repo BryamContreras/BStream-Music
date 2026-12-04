@@ -22,8 +22,15 @@ class PlaybackEvent {
     this.videoId,
     List<String?> artistBrowseIds = const <String?>[],
     this.album,
+    this.albumBrowseId,
+    this.genre,
+    this.releaseYear,
     this.thumbnailUrl,
     this.durationMs,
+    this.startTimezoneOffsetMinutes,
+    this.qualified = true,
+    this.skipped = false,
+    this.sessionEnded = false,
     this.isFavorite,
     this.isLiked,
   }) : artists = List<String>.unmodifiable(artists),
@@ -36,13 +43,22 @@ class PlaybackEvent {
   final List<String> artists;
   final List<String?> artistBrowseIds;
   final String? album;
+  final String? albumBrowseId;
+  final String? genre;
+  final int? releaseYear;
   final String? thumbnailUrl;
   final int? durationMs;
   final PlaybackEventSource source;
   final DateTime startedAt;
   final DateTime playedAt;
+
+  /// UTC offset at the beginning of the listen, even when the device travels.
+  final int? startTimezoneOffsetMinutes;
   final int listenedMs;
   final bool completed;
+  final bool qualified;
+  final bool skipped;
+  final bool sessionEnded;
   final bool? isFavorite;
   final bool? isLiked;
 

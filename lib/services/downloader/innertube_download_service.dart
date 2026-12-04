@@ -641,6 +641,7 @@ final class InnerTubeDownloadService
     artistBrowseIds: song.artistBrowseIds,
     album: song.album,
     albumBrowseId: song.albumBrowseId,
+    releaseYear: song.releaseYear,
     duration: song.duration,
     thumbnailUrl:
         youtubeThumbnailSourceForVideoId(song.videoId) ?? song.thumbnailUrl,

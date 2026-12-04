@@ -23,6 +23,7 @@ class TrackInfo {
     this.extractor,
     this.album,
     this.albumBrowseId,
+    this.releaseYear,
     this.viewCount,
     this.httpHeaders,
     this.artists = const [],
@@ -64,6 +65,9 @@ class TrackInfo {
   final String? extractor;
   final String? album;
   final String? albumBrowseId;
+
+  /// Catalog release year, when explicitly reported by the source.
+  final int? releaseYear;
   final int? viewCount;
   final Map<String, String>? httpHeaders;
   final List<String> artists;
@@ -89,6 +93,7 @@ class TrackInfo {
     extractor: extractor,
     album: album,
     albumBrowseId: albumBrowseId,
+    releaseYear: releaseYear,
     viewCount: viewCount,
     artists: artists,
     artistBrowseIds: artistBrowseIds,
@@ -117,6 +122,7 @@ class TrackInfo {
     String? extractor,
     String? album,
     String? albumBrowseId,
+    int? releaseYear,
     int? viewCount,
     Map<String, String>? httpHeaders,
     List<String>? artists,
@@ -146,6 +152,7 @@ class TrackInfo {
       extractor: extractor ?? this.extractor,
       album: album ?? this.album,
       albumBrowseId: albumBrowseId ?? this.albumBrowseId,
+      releaseYear: releaseYear ?? this.releaseYear,
       viewCount: viewCount ?? this.viewCount,
       httpHeaders: httpHeaders ?? this.httpHeaders,
       artists: artists ?? this.artists,

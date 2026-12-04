@@ -88,9 +88,8 @@ class _AnimatedLyricsGradient extends StatefulWidget {
 
 class _AnimatedLyricsGradientState extends State<_AnimatedLyricsGradient>
     with WidgetsBindingObserver {
-  // The ambient fields travel over seconds. Keep a lower budget than the
-  // word highlight, which follows the audio clock.
-  final _vsync = FrameRateTickerProvider(maxFramesPerSecond: 15);
+  // Ambient motion runs at 30 FPS independently of display refresh rate.
+  final _vsync = FrameRateTickerProvider(maxFramesPerSecond: 30);
   final _random = math.Random();
   late final AnimationController _controller;
   _GradientPose _from = _animatedStartPose;

@@ -57,6 +57,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('library-statistics-button')),
+        findsNothing,
+      );
       final downloadsEntry = find.byKey(
         const ValueKey('library-downloads-entry'),
       );

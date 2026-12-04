@@ -283,6 +283,10 @@ final searchBrowseCategoryPageProvider = FutureProvider.autoDispose
                           thumbnailUrl:
                               track.catalogThumbnailUrl ?? track.thumbnailUrl,
                           duration: track.duration,
+                          album: track.album,
+                          albumBrowseId: track.albumBrowseId,
+                          releaseYear: track.releaseYear,
+                          artistBrowseIds: track.artistBrowseIds,
                         ),
                       )
                       .toList(growable: false),

@@ -82,12 +82,16 @@ class DeviceAudioTrackPlatformModel {
         'folder:${(relativePath ?? absolutePath ?? folderName).toLowerCase()}';
     final rawDuration = value['durationMs'];
     final durationMs = rawDuration is num ? rawDuration.toInt() : null;
+    final year = int.tryParse(value['releaseYear']?.toString() ?? '');
     return DeviceAudioTrack(
       id: _nonEmptyString(value['id']) ?? 'device:$uri',
       uri: uri,
       title: title,
       artist: _meaningfulMetadata(value['artist']),
       album: _meaningfulMetadata(value['album']),
+      albumBrowseId: _meaningfulMetadata(value['albumId']),
+      releaseYear: year != null && year >= 1000 && year <= 9999 ? year : null,
+      genre: _meaningfulMetadata(value['genre']),
       duration: durationMs != null && durationMs > 0
           ? Duration(milliseconds: durationMs)
           : null,

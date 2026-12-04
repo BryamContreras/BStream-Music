@@ -24,6 +24,9 @@ void main() {
                 'title': 'Song',
                 'artist': 'Artist',
                 'album': 'Album',
+                'albumId': 'ios-album:22',
+                'releaseYear': 2004,
+                'genre': 'Soul',
                 'durationMs': 125000,
                 'mimeType': 'audio/mp4',
                 'folderId': 'ios-media-library',
@@ -59,6 +62,9 @@ void main() {
     expect(track.title, 'Song');
     expect(track.artist, 'Artist');
     expect(track.album, 'Album');
+    expect(track.albumBrowseId, 'ios-album:22');
+    expect(track.releaseYear, 2004);
+    expect(track.genre, 'Soul');
     expect(track.duration, const Duration(seconds: 125));
     expect(track.folderId, 'ios-media-library');
     expect(deviceAudioUriFromArtworkSource(track.artworkSource), track.uri);

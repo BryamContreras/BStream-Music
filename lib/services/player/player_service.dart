@@ -11,6 +11,8 @@ class PlayerSnapshot {
   const PlayerSnapshot({
     required this.status,
     this.playWhenReady,
+    this.isBuffering = false,
+    this.nativeRepeatCount,
     this.title,
     this.artist,
     this.album,
@@ -35,6 +37,13 @@ class PlayerSnapshot {
   /// media session's perspective. Null keeps legacy backends compatible.
   final bool? playWhenReady;
 
+  /// Playback intent may remain active while the decoder waits for audio.
+  final bool isBuffering;
+
+  /// Changes when the native player loops its current item without a
+  /// completed status or a change of queue entry.
+  final int? nativeRepeatCount;
+
   bool get wantsToPlay => playWhenReady ?? status == PlayerStatus.playing;
   final String? title;
   final String? artist;
@@ -55,6 +64,8 @@ class PlayerSnapshot {
   PlayerSnapshot copyWith({
     PlayerStatus? status,
     Object? playWhenReady = _unsetPlayerSnapshotValue,
+    bool? isBuffering,
+    int? nativeRepeatCount,
     Object? title = _unsetPlayerSnapshotValue,
     Object? artist = _unsetPlayerSnapshotValue,
     Object? album = _unsetPlayerSnapshotValue,
@@ -73,6 +84,8 @@ class PlayerSnapshot {
   }) {
     return PlayerSnapshot(
       status: status ?? this.status,
+      isBuffering: isBuffering ?? this.isBuffering,
+      nativeRepeatCount: nativeRepeatCount ?? this.nativeRepeatCount,
       playWhenReady: identical(playWhenReady, _unsetPlayerSnapshotValue)
           ? this.playWhenReady
           : playWhenReady as bool?,

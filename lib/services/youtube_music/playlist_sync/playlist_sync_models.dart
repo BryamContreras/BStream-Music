@@ -99,6 +99,8 @@ class PlaylistSyncItem {
       'artists': track.artists,
       'artistBrowseIds': track.artistBrowseIds,
       'album': track.album,
+      if (track.albumBrowseId != null) 'albumBrowseId': track.albumBrowseId,
+      if (track.releaseYear != null) 'releaseYear': track.releaseYear,
       'durationMs': track.duration?.inMilliseconds,
       'thumbnailUrl': track.thumbnailUrl,
       'sourceUrl': track.sourceUrl,
@@ -126,6 +128,8 @@ class PlaylistSyncItem {
         artists: _stringList(rawTrack['artists']),
         artistBrowseIds: _nullableStringList(rawTrack['artistBrowseIds']),
         album: _text(rawTrack['album']),
+        albumBrowseId: _text(rawTrack['albumBrowseId']),
+        releaseYear: _integer(rawTrack['releaseYear']),
         duration: durationMs == null
             ? null
             : Duration(milliseconds: durationMs),

@@ -1718,8 +1718,15 @@ class MediaKitPlayerService
         if (_snapshot.status == PlayerStatus.failed) {
           return;
         }
-        if (buffering && _snapshot.status != PlayerStatus.playing) {
-          _emit(_snapshot.copyWith(status: PlayerStatus.loading));
+        if (buffering != _snapshot.isBuffering) {
+          _emit(
+            _snapshot.copyWith(
+              status: buffering && _snapshot.status != PlayerStatus.playing
+                  ? PlayerStatus.loading
+                  : _snapshot.status,
+              isBuffering: buffering,
+            ),
+          );
         }
       }),
       player.playingStream.listen((playing) {

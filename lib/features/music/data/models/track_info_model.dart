@@ -23,6 +23,7 @@ class TrackInfoModel extends TrackInfo {
     super.extractor,
     super.album,
     super.albumBrowseId,
+    super.releaseYear,
     super.viewCount,
     super.httpHeaders,
     super.artists,
@@ -87,6 +88,7 @@ class TrackInfoModel extends TrackInfo {
           _stringValue(json['ie_key']),
       album: _stringValue(json['album']),
       albumBrowseId: _stringValue(json['album_browse_id']),
+      releaseYear: _releaseYear(json['release_year']),
       viewCount: _intValue(json['view_count']),
       httpHeaders: _httpHeaders(json),
       artists: artistNames.isNotEmpty
@@ -128,6 +130,7 @@ class TrackInfoModel extends TrackInfo {
       'extractor': extractor,
       'album': album,
       'album_browse_id': albumBrowseId,
+      'release_year': releaseYear,
       'view_count': viewCount,
       'http_headers': httpHeaders,
       'artists': artists,
@@ -482,5 +485,10 @@ class TrackInfoModel extends TrackInfo {
     if (value is num && !value.isFinite) return null;
     final parsed = _intValue(value);
     return parsed != null && parsed > 0 ? parsed : null;
+  }
+
+  static int? _releaseYear(Object? value) {
+    final year = int.tryParse(value?.toString() ?? '');
+    return year != null && year >= 1000 && year <= 9999 ? year : null;
   }
 }

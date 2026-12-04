@@ -174,6 +174,17 @@ final class IOSLocalMediaPlugin {
     }
     if let album = normalized(item.albumTitle) {
       payload["album"] = album
+      if item.albumPersistentID != 0 {
+        payload["albumId"] = "ios-album:\(item.albumPersistentID)"
+      }
+    }
+    if let releaseDate = item.releaseDate {
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+      payload["releaseYear"] = calendar.component(.year, from: releaseDate)
+    }
+    if let genre = normalized(item.genre) {
+      payload["genre"] = genre
     }
     return payload
   }

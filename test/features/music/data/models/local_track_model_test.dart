@@ -49,6 +49,8 @@ void main() {
         artists: const ['Lady Gaga', 'Bruno Mars'],
         artistBrowseIds: const ['UC-LadyGaga', null],
         album: 'Die With A Smile',
+        albumBrowseId: 'MPREmayhem001',
+        releaseYear: 2024,
         filePath: r'C:\Music\die-with-a-smile.m4a',
         addedAt: addedAt,
         sourceUrl: 'https://www.youtube.com/watch?v=kPa7bsKwL-c',
@@ -85,6 +87,8 @@ void main() {
       expect(restored.artists, original.artists);
       expect(restored.artistBrowseIds, original.artistBrowseIds);
       expect(restored.album, original.album);
+      expect(restored.albumBrowseId, original.albumBrowseId);
+      expect(restored.releaseYear, original.releaseYear);
       expect(restored.filePath, original.filePath);
       expect(restored.addedAt, addedAt);
       expect(restored.sourceUrl, original.sourceUrl);

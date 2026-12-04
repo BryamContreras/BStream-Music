@@ -513,6 +513,7 @@ void main() {
         await fixture.service.playRemoteSource(_remoteSource('current'));
         backend.emitBuffering();
         expect(fixture.service.currentSnapshot.wantsToPlay, isTrue);
+        expect(fixture.service.currentSnapshot.isBuffering, isTrue);
         backend.emitBuffering(playing: false);
 
         expect(fixture.service.currentSnapshot.status, PlayerStatus.paused);
@@ -520,11 +521,43 @@ void main() {
         final callsBeforeReady = backend.playCalls;
         backend.emitReady();
         await _drainEvents();
+        expect(fixture.service.currentSnapshot.isBuffering, isFalse);
         expect(backend.playCalls, callsBeforeReady);
         expect(backend.playing, isFalse);
       } finally {
         await fixture.dispose();
       }
+    },
+  );
+
+  test(
+    'only native same-entry repeats advance the listening counter',
+    () async {
+      final fixture = await _Fixture.create();
+      addTearDown(fixture.dispose);
+      final service = fixture.service;
+      await service.playLocal(_localTrack('repeat'));
+      await service.setRepeatMode(PlaybackRepeatMode.one);
+      final backend = fixture.backend;
+      final before = PlaybackEvent(
+        currentIndex: 0,
+        updatePosition: const Duration(minutes: 2),
+      );
+      final after = PlaybackEvent(currentIndex: 0);
+      backend.discontinuities.add(
+        PositionDiscontinuity(PositionDiscontinuityReason.seek, before, after),
+      );
+      expect(service.currentSnapshot.nativeRepeatCount, 0);
+      backend.discontinuities.add(
+        PositionDiscontinuity(
+          PositionDiscontinuityReason.autoAdvance,
+          before,
+          after,
+        ),
+      );
+      expect(service.currentSnapshot.nativeRepeatCount, 1);
+      backend.emitPosition(const Duration(seconds: 1));
+      expect(service.currentSnapshot.nativeRepeatCount, 1);
     },
   );
 
@@ -3332,6 +3365,12 @@ LocalTrack _localTrack(String id, {String? filePath}) {
 }
 
 class _BlockingAudioPlayer extends AudioPlayer {
+  final discontinuities = StreamController<PositionDiscontinuity>.broadcast(
+    sync: true,
+  );
+  @override
+  Stream<PositionDiscontinuity> get positionDiscontinuityStream =>
+      discontinuities.stream;
   final _errors = StreamController<PlayerException>.broadcast(sync: true);
   final _states = StreamController<PlayerState>.broadcast(sync: true);
   final _durations = StreamController<Duration?>.broadcast(sync: true);
@@ -3812,6 +3851,7 @@ class _BlockingAudioPlayer extends AudioPlayer {
     // before the base class closes those subjects.
     await _durations.close();
     await _positions.close();
+    await discontinuities.close();
     await _volumes.close();
     await _sessions.close();
     await _sequenceStates.close();

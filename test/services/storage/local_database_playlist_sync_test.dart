@@ -30,7 +30,7 @@ void main() {
 
       final db = await service.database;
       expect(await db.getVersion(), AppConstants.databaseVersion);
-      expect(AppConstants.databaseVersion, 11);
+      expect(AppConstants.databaseVersion, 13);
       final playlistColumns = (await db.rawQuery(
         'PRAGMA table_info(playlists)',
       )).map((row) => row['name']).toSet();

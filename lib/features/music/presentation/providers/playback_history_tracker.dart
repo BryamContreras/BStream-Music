@@ -14,6 +14,7 @@ final playbackHistorySinkProvider = Provider<PlaybackHistorySink>((ref) {
   return _DatabasePlaybackHistorySink(
     database: ref.watch(databaseServiceProvider),
     repository: ref.watch(libraryRepositoryProvider),
+    coordinator: ref.watch(libraryOperationCoordinatorProvider),
   );
 });
 
@@ -21,13 +22,22 @@ class _DatabasePlaybackHistorySink implements PlaybackHistorySink {
   const _DatabasePlaybackHistorySink({
     required this._database,
     required this._repository,
+    required this._coordinator,
   });
 
   final LocalDatabaseService _database;
   final LibraryRepository _repository;
+  final LibraryOperationCoordinator _coordinator;
 
   @override
-  Future<void> persist(PlaybackHistoryWrite write) async {
+  Future<void> persist(PlaybackHistoryWrite write) =>
+      _coordinator.runWithGate(() => _persist(write));
+
+  Future<void> _persist(PlaybackHistoryWrite write) async {
+    if (write.event.source == PlaybackEventSource.external) {
+      await _database.recordDeviceListeningEvent(write.event);
+      return;
+    }
     Object? firstError;
     StackTrace? firstStackTrace;
     try {
@@ -72,6 +82,9 @@ class PlaybackHistoryTrack {
     this.videoId,
     this.artistBrowseIds = const <String?>[],
     this.album,
+    this.albumBrowseId,
+    this.genre,
+    this.releaseYear,
     this.thumbnailUrl,
     this.duration,
     this.localTrackId,
@@ -87,6 +100,9 @@ class PlaybackHistoryTrack {
   final List<String> artists;
   final List<String?> artistBrowseIds;
   final String? album;
+  final String? albumBrowseId;
+  final String? genre;
+  final int? releaseYear;
   final String? thumbnailUrl;
   final Duration? duration;
   final PlaybackEventSource source;
@@ -188,6 +204,7 @@ class QualifiedPlaybackHistoryTracker {
   void update({
     required PlaybackHistoryTrack? track,
     required PlayerStatus status,
+    int? nativeRepeatCount,
   }) {
     if (!_enabled || _disposed) {
       return;
@@ -199,21 +216,34 @@ class QualifiedPlaybackHistoryTracker {
       return;
     }
 
-    if (current == null || current.track.logicalKey != track.logicalKey) {
-      _finishActive(completed: false);
+    final repeated =
+        current != null &&
+        current.track.logicalKey == track.logicalKey &&
+        nativeRepeatCount != null &&
+        current.nativeRepeatCount != null &&
+        nativeRepeatCount > current.nativeRepeatCount!;
+    if (current == null ||
+        current.track.logicalKey != track.logicalKey ||
+        repeated) {
+      _finishActive(completed: repeated);
       if (status != PlayerStatus.playing) {
         return;
       }
+      final startedAt = _wallClock();
       _active = _QualifiedPlaybackSession(
         sessionId: _sessionIdFactory(),
         track: track,
-        startedAt: _wallClock(),
+        startedAt: startedAt,
+        nativeRepeatCount: nativeRepeatCount,
       );
     } else {
       // Resolver refreshes may enrich duration or metadata without changing
       // the logical item. Keep the accumulated session and use the newest
       // canonical representation for persistence.
       current.track = track;
+      if (nativeRepeatCount != null) {
+        current.nativeRepeatCount = nativeRepeatCount;
+      }
     }
 
     final session = _active;
@@ -226,14 +256,37 @@ class QualifiedPlaybackHistoryTracker {
       return;
     }
 
+    final terminal =
+        status == PlayerStatus.completed ||
+        status == PlayerStatus.stopped ||
+        status == PlayerStatus.idle ||
+        status == PlayerStatus.failed;
     _pause(session);
-    if (status == PlayerStatus.completed) {
-      _persistIfQualified(session, completed: true, terminal: true);
-      _endSession(session);
-    } else if (status == PlayerStatus.stopped || status == PlayerStatus.idle) {
-      _persistIfQualified(session, completed: false, terminal: true);
+    _persist(
+      session,
+      completed: status == PlayerStatus.completed,
+      checkpoint: true,
+      terminal: terminal,
+    );
+    if (terminal) {
       _endSession(session);
     }
+  }
+
+  /// Ends an audible session when the user explicitly selects another item.
+  /// Paused sessions still retain the skip even when their time is unchanged.
+  void skipActive() {
+    if (!_enabled || _disposed) return;
+    _finishActive(completed: false, skipped: true);
+  }
+
+  Future<void> flush() {
+    final session = _active;
+    if (session != null) {
+      _accumulate(session);
+      _persist(session, completed: false, checkpoint: true);
+    }
+    return _writeTail;
   }
 
   /// Drops the in-memory listen and waits until every already-started write
@@ -252,7 +305,7 @@ class QualifiedPlaybackHistoryTracker {
     final session = _active;
     if (session != null) {
       _pause(session);
-      _persistIfQualified(session, completed: false, terminal: true);
+      _persist(session, completed: false, terminal: true);
     }
     _discardActiveSession();
     await _writeTail;
@@ -265,7 +318,7 @@ class QualifiedPlaybackHistoryTracker {
     }
     _accumulate(session);
     session.playingSince ??= _monotonicClock();
-    _persistIfQualified(session, completed: false);
+    _persist(session, completed: false);
     _scheduleThreshold(session);
   }
 
@@ -274,7 +327,6 @@ class QualifiedPlaybackHistoryTracker {
     session.playingSince = null;
     _thresholdTimer?.cancel();
     _thresholdTimer = null;
-    _persistIfQualified(session, completed: false);
   }
 
   void _accumulate(_QualifiedPlaybackSession session) {
@@ -286,6 +338,7 @@ class QualifiedPlaybackHistoryTracker {
     final delta = now - startedAt;
     if (delta > Duration.zero) {
       session.listened += delta;
+      session.lastListenedAt = _wallClock();
     }
     session.playingSince = now;
   }
@@ -306,7 +359,7 @@ class QualifiedPlaybackHistoryTracker {
     _thresholdTimer = null;
     final remaining = threshold - session.listened;
     if (remaining <= Duration.zero) {
-      _persistIfQualified(session, completed: false);
+      _persist(session, completed: false);
       return;
     }
     // A one-millisecond floor avoids a tight loop if an injected or coarse
@@ -321,38 +374,42 @@ class QualifiedPlaybackHistoryTracker {
         return;
       }
       _accumulate(session);
-      _persistIfQualified(session, completed: false);
+      _persist(session, completed: false);
       _scheduleThreshold(session);
     });
   }
 
-  void _persistIfQualified(
+  void _persist(
     _QualifiedPlaybackSession session, {
     required bool completed,
+    bool checkpoint = false,
     bool terminal = false,
+    bool skipped = false,
   }) {
-    final threshold = qualificationThreshold(session.track.duration);
-    if (session.listened < threshold) {
+    final qualified =
+        session.initialQualificationWritten ||
+        session.listened >= qualificationThreshold(session.track.duration);
+    if (!qualified && !checkpoint && !terminal) {
       return;
     }
-    final isInitial = !session.initialQualificationWritten;
     final listenedMs = session.listened.inMilliseconds;
-    if (!isInitial) {
-      if (completed) {
-        if (session.completionWritten) {
-          return;
-        }
-      } else if (!terminal || listenedMs <= session.lastPersistedListenedMs) {
+    if (listenedMs <= 0) return;
+
+    final isInitial = qualified && !session.initialQualificationWritten;
+    if (!isInitial && !terminal) {
+      final progress = listenedMs - session.lastPersistedListenedMs;
+      if (progress <= 0 ||
+          (!checkpoint &&
+              progress < const Duration(minutes: 1).inMilliseconds)) {
         return;
       }
     }
-    session.initialQualificationWritten = true;
+    session.initialQualificationWritten = qualified;
     session.lastPersistedListenedMs = listenedMs;
-    if (completed) {
-      session.completionWritten = true;
+    if (qualified) {
+      _thresholdTimer?.cancel();
+      _thresholdTimer = null;
     }
-    _thresholdTimer?.cancel();
-    _thresholdTimer = null;
 
     final track = session.track;
     final event = PlaybackEvent(
@@ -363,13 +420,20 @@ class QualifiedPlaybackHistoryTracker {
       artists: track.artists,
       artistBrowseIds: track.artistBrowseIds,
       album: track.album,
+      albumBrowseId: track.albumBrowseId,
+      genre: track.genre,
+      releaseYear: track.releaseYear,
       thumbnailUrl: track.thumbnailUrl,
       durationMs: track.duration?.inMilliseconds,
-      source: track.source,
+      source: session.source,
       startedAt: session.startedAt,
-      playedAt: _wallClock(),
+      playedAt: session.lastListenedAt,
+      startTimezoneOffsetMinutes: session.startTimezoneOffsetMinutes,
       listenedMs: listenedMs,
       completed: completed,
+      qualified: qualified,
+      skipped: skipped,
+      sessionEnded: terminal,
       isFavorite: track.isFavorite,
       isLiked: track.isLiked,
     );
@@ -388,13 +452,13 @@ class QualifiedPlaybackHistoryTracker {
         });
   }
 
-  void _finishActive({required bool completed}) {
+  void _finishActive({required bool completed, bool skipped = false}) {
     final session = _active;
     if (session == null) {
       return;
     }
     _pause(session);
-    _persistIfQualified(session, completed: completed, terminal: true);
+    _persist(session, completed: completed, terminal: true, skipped: skipped);
     _endSession(session);
   }
 
@@ -423,14 +487,23 @@ class _QualifiedPlaybackSession {
     required this.sessionId,
     required this.track,
     required this.startedAt,
-  });
+    required this.nativeRepeatCount,
+  }) : source = track.source,
+       startTimezoneOffsetMinutes = startedAt
+           .toLocal()
+           .timeZoneOffset
+           .inMinutes,
+       lastListenedAt = startedAt;
 
   final String sessionId;
   PlaybackHistoryTrack track;
   final DateTime startedAt;
+  final int startTimezoneOffsetMinutes;
+  final PlaybackEventSource source;
+  DateTime lastListenedAt;
+  int? nativeRepeatCount;
   Duration listened = Duration.zero;
   Duration? playingSince;
   bool initialQualificationWritten = false;
-  bool completionWritten = false;
   int lastPersistedListenedMs = 0;
 }

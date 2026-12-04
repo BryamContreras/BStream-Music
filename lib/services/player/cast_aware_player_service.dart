@@ -111,6 +111,7 @@ class CastAwarePlayerService
     };
     _remoteSnapshot = previous.copyWith(
       status: status,
+      isBuffering: state.status == CastPlaybackStatus.loading,
       position: state.position,
       duration: state.duration ?? previous.duration,
       volume: state.volume,
@@ -172,6 +173,7 @@ class CastAwarePlayerService
       _casting = true;
       _remoteSnapshot = snapshot.copyWith(
         status: autoplay ? PlayerStatus.playing : PlayerStatus.paused,
+        isBuffering: false,
         position: cast.state.position,
         volume: cast.state.volume,
         errorMessage: null,

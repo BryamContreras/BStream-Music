@@ -38,6 +38,7 @@ void main() {
       artistBrowseIds: const ['UC-LadyGaga', null],
       album: 'MAYHEM',
       albumBrowseId: 'MPREmayhem001',
+      releaseYear: 2025,
       duration: const Duration(minutes: 4, seconds: 12),
       thumbnailUrl: 'https://i.ytimg.com/vi/DlFXDl_ROAM/hq720.jpg',
       catalogThumbnailUrl: 'https://music.example/catalog-artwork.jpg',
@@ -57,6 +58,9 @@ void main() {
     expect(track.album, 'MAYHEM');
     expect(track.albumBrowseId, 'MPREmayhem001');
     expect(encoded['album_browse_id'], 'MPREmayhem001');
+    expect(track.releaseYear, 2025);
+    expect(track.withoutAudioTransport().releaseYear, 2025);
+    expect(encoded['release_year'], 2025);
     expect(track.streamClientProfileKey, 'webMusic');
     expect(encoded['stream_client_profile_key'], 'webMusic');
     expect(track.streamSampleRate, 48000);

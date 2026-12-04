@@ -122,6 +122,19 @@ class JustAudioPlayerService
     // second. These listeners follow the authoritative deck when crossfade
     // promotion swaps its role with the prepared deck.
     _primarySubscriptions.addAll([
+      player.positionDiscontinuityStream.listen((change) {
+        if (!identical(player, _player) ||
+            _sourceLoadPending ||
+            _repeatMode == PlaybackRepeatMode.off ||
+            change.reason != PositionDiscontinuityReason.autoAdvance ||
+            change.event.currentIndex == null ||
+            change.event.currentIndex != change.previousEvent.currentIndex ||
+            !_primaryStillRepresentsSnapshot) {
+          return;
+        }
+        _nativeRepeatCount++;
+        _emit(_snapshot.copyWith(position: player.position));
+      }),
       player
           .createPositionStream(
             minPeriod: const Duration(milliseconds: 250),
@@ -506,6 +519,7 @@ class JustAudioPlayerService
   TrackInfo? _activeRemoteTrack;
   bool _shuffleEnabled = false;
   PlaybackRepeatMode _repeatMode = PlaybackRepeatMode.off;
+  int _nativeRepeatCount = 0;
   List<String> _localQueueIds = const [];
   List<LocalTrack> _localQueueTracks = const [];
   bool _nativeLocalQueueLoaded = false;
@@ -3515,7 +3529,13 @@ class JustAudioPlayerService
     if (_disposed) {
       return;
     }
-    snapshot = snapshot.copyWith(playWhenReady: _playWhenReady);
+    snapshot = snapshot.copyWith(
+      playWhenReady: _playWhenReady,
+      isBuffering:
+          _player.processingState == ProcessingState.buffering ||
+          _player.processingState == ProcessingState.loading,
+      nativeRepeatCount: _nativeRepeatCount,
+    );
     _snapshot = snapshot;
     if (!_snapshotController.isClosed) {
       _snapshotController.add(snapshot);

@@ -1532,10 +1532,8 @@ class SettingsController extends AsyncNotifier<SettingsState> {
     final player = ref.read(playerControllerProvider.notifier);
     final database = ref.read(databaseServiceProvider);
     final coordinator = ref.read(libraryOperationCoordinatorProvider);
-    await coordinator.runWithGate(() async {
-      await player.resetRecommendationHistoryTracking();
-      await database.clearRecommendationHistory();
-    });
+    await player.resetRecommendationHistoryTracking();
+    await coordinator.runWithGate(database.clearRecommendationHistory);
     ref
       ..invalidate(historyProvider)
       // Drop the in-memory artist-release cache together with SQLite data.
@@ -1703,17 +1701,13 @@ class SettingsController extends AsyncNotifier<SettingsState> {
   Future<File> createBackupFile() async {
     final current = await future;
     final player = ref.read(playerControllerProvider.notifier);
-    await player.suspendRecommendationHistoryTracking();
-    try {
-      return await ref
-          .read(backupServiceProvider)
-          .createBackupFile(
-            mediaRoot: current.downloadDirectory,
-            downloadedFolderName: AppStrings(current.language).downloadedSongs,
-          );
-    } finally {
-      await player.resumeRecommendationHistoryTracking();
-    }
+    await player.flushPlaybackHistory();
+    return ref
+        .read(backupServiceProvider)
+        .createBackupFile(
+          mediaRoot: current.downloadDirectory,
+          downloadedFolderName: AppStrings(current.language).downloadedSongs,
+        );
   }
 
   Future<void> restoreBackupFile(String backupPath) async {

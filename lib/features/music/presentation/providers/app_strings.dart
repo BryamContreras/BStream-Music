@@ -1224,28 +1224,28 @@ class AppStrings {
   String get recommendationHistory =>
       choose('Historial de recomendaciones', 'Recommendation history');
   String get recommendationHistoryEnabled => choose(
-    'BStream aprende de las canciones que escuchas para personalizar Inicio.',
-    'BStream learns from the songs you listen to in order to personalize Home.',
+    'Guardamos tus escuchas en este dispositivo para calcular tus estadísticas anuales y personalizar Inicio.',
+    'Plays are saved on this device for your annual statistics and Home recommendations.',
   );
   String get recommendationHistoryDisabled => choose(
-    'Las nuevas reproducciones no se usarán para personalizar Inicio.',
-    'New plays will not be used to personalize Home.',
+    'El registro de nuevas escuchas para tus estadísticas y recomendaciones está en pausa.',
+    'Recording new plays for your statistics and recommendations is paused.',
   );
   String get clearRecommendationHistory => choose(
     'Borrar historial y recomendaciones',
     'Clear history and recommendations',
   );
   String get clearRecommendationHistorySummary => choose(
-    'Elimina las señales locales y la caché personalizada sin borrar descargas, favoritos ni playlists.',
-    'Deletes local signals and the personalized cache without removing downloads, favorites, or playlists.',
+    'Borra el historial de escucha, las estadísticas de todos los años y las recomendaciones guardadas.',
+    'Deletes listening history, statistics for every year, and saved recommendations.',
   );
   String get clearRecommendationHistoryTitle => choose(
     '¿Borrar historial y recomendaciones?',
     'Clear history and recommendations?',
   );
   String get clearRecommendationHistoryMessage => choose(
-    'BStream olvidará lo aprendido de tus escuchas. Tus descargas, favoritos y playlists permanecerán intactos.',
-    'BStream will forget what it learned from your listening. Downloads, favorites, and playlists will remain intact.',
+    'Se borrarán de este dispositivo el historial de escucha, las estadísticas de todos los años y las recomendaciones guardadas.',
+    'Listening history, statistics for every year, and saved recommendations will be deleted from this device.',
   );
   String get recommendationHistoryCleared => choose(
     'Historial y recomendaciones eliminados.',

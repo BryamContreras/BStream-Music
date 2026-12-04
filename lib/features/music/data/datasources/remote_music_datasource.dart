@@ -15,6 +15,7 @@ TrackInfo trackInfoFromInnerTubeSong(InnerTubeSong song) {
     artistBrowseIds: song.artistBrowseIds,
     album: song.album,
     albumBrowseId: song.albumBrowseId,
+    releaseYear: song.releaseYear,
     duration: song.duration,
     // The catalog shelf commonly exposes only tiny artwork. Prefer the stable
     // video thumbnail without invoking an extractor during discovery.

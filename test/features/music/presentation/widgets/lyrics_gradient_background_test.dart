@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
-    'ambient paint is bounded at 120 Hz and does not rebuild lyrics',
+    'ambient paint runs at 30 FPS on a 120 Hz display without rebuilding lyrics',
     (tester) async {
       tester.view.display.refreshRate = 120;
       addTearDown(tester.view.display.resetRefreshRate);
@@ -48,7 +48,7 @@ void main() {
       for (var frame = 0; frame < 120; frame++) {
         await tester.pump(const Duration(microseconds: 8334));
       }
-      expect(paintRequests, inInclusiveRange(12, 16));
+      expect(paintRequests, inInclusiveRange(27, 31));
       expect(foregroundBuilds, 1);
       expect(find.byType(ImageFiltered), findsNothing);
       expect(find.byType(BackdropFilter), findsNothing);
