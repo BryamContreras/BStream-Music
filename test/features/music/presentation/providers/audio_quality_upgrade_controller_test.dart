@@ -647,6 +647,117 @@ void main() {
     },
   );
 
+  for (final scenario in ['fresh', 'miss', 'pause', 'standard']) {
+    test('external streaming recovery: $scenario', () async {
+      final extensionUri = Uri.parse('https://addon.example/manifest.json');
+      final fixture = _Fixture(
+        settings: SettingsState(
+          downloadDirectory: '/tmp/bstream-quality-tests',
+          language: AppLanguage.spanish,
+          jioSaavnEnabled: false,
+          wifiAudioSourcePreference: AudioSourcePreference.audioExtension(
+            extensionUri,
+          ),
+          audioExtensions: [
+            AudioExtension(
+              id: 'flac',
+              name: 'FLAC source',
+              manifestUri: extensionUri,
+            ),
+          ],
+        ),
+      );
+      addTearDown(fixture.dispose);
+      await fixture.ready();
+      final track = _track('flac-recovery');
+      await fixture.controller.playRemote(track);
+      await _until(() => fixture.lookupRequests.isNotEmpty);
+      const expiredUrl = 'https://addon.example/expired.flac';
+      fixture.complete(
+        track.id,
+        const AudioStreamResolution(
+          source: AudioStreamSource.audioExtension,
+          streamUrl: expiredUrl,
+          streamExtension: 'flac',
+          streamMimeType: 'audio/flac',
+          codec: 'flac',
+          sampleRate: 96000,
+          channels: 2,
+          bitDepth: 24,
+        ),
+      );
+      await _until(() => fixture.player.upgraded.isNotEmpty);
+      await _flush();
+      expect(
+        fixture.controller.currentRemoteTrackFor(track.url)?.streamUrl,
+        expiredUrl,
+      );
+      fixture.player.failedStartUrls.add(expiredUrl);
+      final resolverCalls = fixture.resolver.calls;
+      const position = Duration(seconds: 54);
+      if (scenario == 'standard') {
+        fixture.networkChanges.add(AudioNetworkKind.mobile);
+      }
+      fixture.player.emit(
+        fixture.player.currentSnapshot.copyWith(
+          status: PlayerStatus.failed,
+          position: position,
+          errorMessage: 'Connection reset',
+        ),
+      );
+      if (scenario == 'standard') {
+        await _until(() => fixture.player.started.length == 2);
+        expect(fixture.player.started.last.track.streamSource, 'innerTube');
+        expect(fixture.refreshRequests, isEmpty);
+      } else {
+        await _until(() => fixture.refreshRequests.isNotEmpty);
+        expect(fixture.player.started.last.uri.toString(), expiredUrl);
+        expect(fixture.resolver.calls, resolverCalls);
+        final request = fixture.refreshRequests.single;
+        expect(request.track.id, track.id);
+        expect(request.track.streamCodec, isNull);
+        expect(request.sourcePreference?.preferredExtensionUri, extensionUri);
+        if (scenario == 'pause') {
+          await fixture.controller.pause();
+          expect(request.shouldContinue!(), isFalse);
+        }
+        const renewedUrl = 'https://addon.example/renewed.flac';
+        request.gate.complete(
+          scenario == 'miss'
+              ? null
+              : const AudioStreamResolution(
+                  source: AudioStreamSource.audioExtension,
+                  streamUrl: renewedUrl,
+                  streamExtension: 'flac',
+                  streamMimeType: 'audio/flac',
+                  codec: 'flac',
+                  sampleRate: 96000,
+                  channels: 2,
+                  bitDepth: 24,
+                ),
+        );
+        if (scenario == 'pause') {
+          await _flush();
+          expect(fixture.player.started, hasLength(2));
+          expect(fixture.player.currentSnapshot.status, PlayerStatus.paused);
+          return;
+        }
+        await _until(() => fixture.player.started.length == 3);
+        if (scenario == 'fresh') {
+          expect(fixture.player.started.last.uri.toString(), renewedUrl);
+          expect(fixture.player.started.last.track.streamBitDepth, 24);
+          expect(fixture.resolver.calls, resolverCalls);
+        } else {
+          expect(fixture.player.started.last.track.streamSource, 'innerTube');
+        }
+      }
+      await _flush();
+      expect(fixture.player.currentSnapshot.status, PlayerStatus.playing);
+      expect(fixture.player.currentSnapshot.position, position);
+      expect(fixture.player.currentSnapshot.trackId, track.id);
+    });
+  }
+
   for (final network in [
     AudioNetworkKind.mobile,
     AudioNetworkKind.offline,
@@ -1030,6 +1141,19 @@ class _Fixture {
           );
           return gate.future;
         }),
+        audioSourceRefreshLookupProvider.overrideWithValue((
+          track, {
+          currentBitrate,
+          sourcePreference,
+          shouldContinue,
+        }) {
+          final gate = Completer<AudioStreamResolution?>();
+          refreshRequests.add(
+            _LookupRequest(track, shouldContinue, gate, sourcePreference),
+          );
+          return gate.future;
+        }),
+        remotePlaybackRetryDelayProvider.overrideWithValue((_) async {}),
         audioStreamResolverProvider.overrideWithValue(resolver),
         libraryRepositoryProvider.overrideWithValue(_Library(libraryTracks)),
         databaseServiceProvider.overrideWithValue(_Database()),
@@ -1046,6 +1170,7 @@ class _Fixture {
   final resolver = _YtResolver();
   final _Settings settings;
   final lookupRequests = <_LookupRequest>[];
+  final refreshRequests = <_LookupRequest>[];
   final networkChanges = StreamController<AudioNetworkKind>.broadcast(
     sync: true,
   );
@@ -1076,7 +1201,7 @@ class _Fixture {
 
   Future<void> dispose() async {
     container.dispose();
-    for (final request in lookupRequests) {
+    for (final request in [...lookupRequests, ...refreshRequests]) {
       if (!request.gate.isCompleted) request.gate.complete(null);
     }
     await monitor.dispose();
@@ -1105,6 +1230,7 @@ class _BasePlayer implements PlayerService, AudioSourceUpgradePlayer {
   final started = <RemotePlaybackSource>[];
   final upgraded = <RemotePlaybackSource>[];
   final operations = <String>[];
+  final failedStartUrls = <String>{};
   bool allowPromotion = true;
   int localPlayCalls = 0;
   @override
@@ -1124,6 +1250,9 @@ class _BasePlayer implements PlayerService, AudioSourceUpgradePlayer {
     Duration initialPosition = Duration.zero,
   }) async {
     started.add(source);
+    if (failedStartUrls.contains(source.uri.toString())) {
+      throw const SocketException('Connection reset');
+    }
     final track = source.track;
     emit(
       PlayerSnapshot(

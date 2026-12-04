@@ -70,7 +70,7 @@ void main() {
 
   for (final validFlac in [true, false]) {
     test(
-      'saves CD FLAC only when the full response matches ($validFlac)',
+      'saves verified FLAC only when the full response matches ($validFlac)',
       () async {
         final transfer = _UpgradeRecordingTransfer(validFlac: validFlac);
         final fixture = await _upgradeFixture(
@@ -93,10 +93,11 @@ void main() {
         final result = await download;
         final range = transfer.firstRangePlan;
         expect(range?.totalBytes, _flacLength);
+        expect(transfer.expectedLength, _flacLength);
         expect(range?.maximumChunkBytes, 4 * 1024 * 1024);
         expect(range?.transport, HttpAudioRangeTransport.header);
         expect(transfer.requests, ['https://addon.example/song.flac']);
-        expect(result.fileName, 'Song-cd-5f54e2dc321c.flac');
+        expect(result.fileName, 'Song-flac-16-44100-5f54e2dc321c.flac');
         expect(
           result.audioFormat,
           const AudioFormatDetails(
@@ -127,7 +128,7 @@ void main() {
     );
     expect(transfer.requests, [_flacUpgrade.streamUrl]);
     final part = File(
-      '${fixture.directory.path}/Song-cd-5f54e2dc321c.flac.part',
+      '${fixture.directory.path}/Song-flac-16-44100-5f54e2dc321c.flac.part',
     );
     expect(await part.readAsBytes(), 'fLaC'.codeUnits);
 
@@ -137,9 +138,67 @@ void main() {
       options,
     );
     expect(transfer.reusedFlacPart, isTrue);
-    expect(result.fileName, 'Song-cd-5f54e2dc321c.flac');
+    expect(result.fileName, 'Song-flac-16-44100-5f54e2dc321c.flac');
     expect(await part.exists(), isFalse);
   });
+
+  test('downloads and verifies 24-bit FLAC', () async {
+    final transfer = _UpgradeRecordingTransfer(bitDepth: 24);
+    final fixture = await _upgradeFixture(
+      transfer,
+      (url, metadata, baseline, current) async => _flacSource(bitDepth: 24),
+    );
+    final result = await fixture.downloader.downloadAudio(
+      'dQw4w9WgXcQ',
+      DownloadOptions(
+        outputDirectory: fixture.directory.path,
+        fileName: 'Song',
+      ),
+    );
+    expect(result.fileName, 'Song-flac-24-44100-5f54e2dc321c.flac');
+    expect(result.audioFormat?.bitDepth, 24);
+    expect(transfer.expectedLength, _flacLength);
+  });
+
+  for (final sameRecording in [true, false]) {
+    test(
+      'refreshes expired FLAC only for the same recording ($sameRecording)',
+      () async {
+        final transfer = _UpgradeRecordingTransfer()..expireFirstFlac = true;
+        var refreshes = 0;
+        final fixture = await _upgradeFixture(
+          transfer,
+          (url, metadata, baseline, current) async => _flacUpgrade,
+          refresh: (url, metadata, baseline, current) async {
+            expect(current(), isTrue);
+            refreshes++;
+            return _flacSource(
+              url: 'https://addon.example/song.flac?fresh=1',
+              formatId: sameRecording ? _flacUpgrade.formatId! : 'different',
+            );
+          },
+        );
+        final download = fixture.downloader.downloadAudio(
+          'dQw4w9WgXcQ',
+          DownloadOptions(
+            outputDirectory: fixture.directory.path,
+            fileName: 'Song',
+          ),
+        );
+        if (sameRecording) {
+          expect((await download).audioFormat?.bitDepth, 16);
+          expect(transfer.requests, [
+            _flacUpgrade.streamUrl,
+            'https://addon.example/song.flac?fresh=1',
+          ]);
+        } else {
+          await expectLater(download, throwsA(_flacFailure));
+          expect(transfer.requests, [_flacUpgrade.streamUrl]);
+        }
+        expect(refreshes, 1);
+      },
+    );
+  }
 
   test(
     'retries FLAC without fixed blocks if the server rejects its range',
@@ -163,7 +222,7 @@ void main() {
         _flacUpgrade.streamUrl,
         _flacUpgrade.streamUrl,
       ]);
-      expect(result.fileName, 'Song-cd-5f54e2dc321c.flac');
+      expect(result.fileName, 'Song-flac-16-44100-5f54e2dc321c.flac');
     },
   );
 
@@ -801,6 +860,24 @@ const _flacUpgrade = AudioStreamResolution(
   rangedContentLength: _flacLength,
 );
 
+AudioStreamResolution _flacSource({
+  int bitDepth = 16,
+  String url = 'https://addon.example/song.flac',
+  String formatId = '5f54e2dc321c89e3',
+}) => AudioStreamResolution(
+  source: AudioStreamSource.audioExtension,
+  streamUrl: url,
+  streamExtension: 'flac',
+  streamMimeType: 'audio/flac',
+  formatId: formatId,
+  codec: 'flac',
+  sampleRate: 44100,
+  channels: 2,
+  bitDepth: bitDepth,
+  contentLength: _flacLength,
+  rangedContentLength: _flacLength,
+);
+
 final _flacFailure = isA<DownloaderException>().having(
   (error) => error.code,
   'code',
@@ -812,8 +889,9 @@ Future<
 >
 _upgradeFixture(
   _UpgradeRecordingTransfer transfer,
-  DownloadAudioUpgrade callback,
-) async {
+  DownloadAudioUpgrade callback, {
+  DownloadAudioUpgrade? refresh,
+}) async {
   final directory = await Directory.systemTemp.createTemp(
     'bstream-provider-download-',
   );
@@ -831,6 +909,7 @@ _upgradeFixture(
     catalog: catalog,
     transfer: transfer,
     audioUpgrade: callback,
+    refreshAudioUpgrade: refresh,
   );
   addTearDown(() async {
     await downloader.dispose();
@@ -841,13 +920,19 @@ _upgradeFixture(
 }
 
 class _UpgradeRecordingTransfer extends HttpAudioTransfer {
-  _UpgradeRecordingTransfer({this.failUpgrade = false, this.validFlac = true})
-    : super(maxRetries: 0);
+  _UpgradeRecordingTransfer({
+    this.failUpgrade = false,
+    this.validFlac = true,
+    this.bitDepth = 16,
+  }) : super(maxRetries: 0);
   final bool failUpgrade;
   final bool validFlac;
+  final int bitDepth;
   final requests = <String>[];
   HttpAudioRangePlan? firstRangePlan;
+  int? expectedLength;
   bool interruptFlac = false;
+  bool expireFirstFlac = false;
   bool rejectFixedRange = false;
   bool reusedFlacPart = false;
 
@@ -857,12 +942,14 @@ class _UpgradeRecordingTransfer extends HttpAudioTransfer {
     required File destination,
     Map<String, String> headers = const {},
     HttpAudioRangePlan? rangePlan,
+    int? expectedContentLength,
     HttpAudioTransferProgressCallback? onProgress,
     HttpAudioTransferCancellationCallback? isCancelled,
     Stream<void>? cancellationEvents,
   }) async {
     if (requests.isEmpty) firstRangePlan = rangePlan;
     requests.add(uri.toString());
+    expectedLength = expectedContentLength;
     if (uri.host == 'jio.example' && failUpgrade) {
       await File('${destination.path}.part').writeAsBytes([9]);
       throw const HttpAudioTransferException(
@@ -873,6 +960,13 @@ class _UpgradeRecordingTransfer extends HttpAudioTransfer {
     }
     final List<int> bytes;
     if (uri.host == 'addon.example' && validFlac) {
+      if (expireFirstFlac && requests.length == 1) {
+        throw const HttpAudioTransferException(
+          'Expired URL',
+          kind: HttpAudioTransferFailureKind.httpStatus,
+          statusCode: 403,
+        );
+      }
       if (rejectFixedRange && rangePlan != null) {
         throw const HttpAudioTransferException(
           'The audio server returned a different byte range than requested.',
@@ -895,9 +989,10 @@ class _UpgradeRecordingTransfer extends HttpAudioTransfer {
         ..setAll(0, 'fLaC'.codeUnits)
         ..[4] = 0x80
         ..[7] = 34;
-      ByteData.sublistView(
-        flac,
-      ).setUint64(18, (44100 << 44) | (1 << 41) | (15 << 36) | (180 * 44100));
+      ByteData.sublistView(flac).setUint64(
+        18,
+        (44100 << 44) | (1 << 41) | ((bitDepth - 1) << 36) | (180 * 44100),
+      );
       bytes = flac;
     } else {
       bytes = uri.host == 'jio.example' ? [3, 2, 0] : [1, 2, 8];
@@ -948,6 +1043,7 @@ final class _RecordingAudioTransfer extends HttpAudioTransfer {
     required File destination,
     Map<String, String> headers = const <String, String>{},
     HttpAudioRangePlan? rangePlan,
+    int? expectedContentLength,
     HttpAudioTransferProgressCallback? onProgress,
     HttpAudioTransferCancellationCallback? isCancelled,
     Stream<void>? cancellationEvents,
@@ -975,6 +1071,7 @@ final class _CancellableAudioTransfer extends HttpAudioTransfer {
     required File destination,
     Map<String, String> headers = const <String, String>{},
     HttpAudioRangePlan? rangePlan,
+    int? expectedContentLength,
     HttpAudioTransferProgressCallback? onProgress,
     HttpAudioTransferCancellationCallback? isCancelled,
     Stream<void>? cancellationEvents,

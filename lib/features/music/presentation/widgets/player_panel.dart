@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/animation/frame_rate_ticker_provider.dart';
 import '../../../../core/platform/app_platform.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_dialog.dart';
@@ -2389,6 +2390,7 @@ class _AppleVolumeRow extends ConsumerWidget {
 class _AppleMusicTimeline extends ConsumerStatefulWidget {
   const _AppleMusicTimeline({
     required this.strings,
+    this.quality = const _PlaybackTimelineQuality(useControlForeground: true),
     this.compact = false,
     this.trackHeight = appleMusicSliderTrackHeight,
     this.sliderHeight,
@@ -2399,6 +2401,7 @@ class _AppleMusicTimeline extends ConsumerStatefulWidget {
   });
 
   final AppStrings strings;
+  final _PlaybackTimelineQuality quality;
   final bool compact;
   final double trackHeight;
   final double? sliderHeight;
@@ -2536,6 +2539,7 @@ class _AppleMusicTimelineState extends ConsumerState<_AppleMusicTimeline> {
       positionLabel: positionLabel,
       durationLabel: durationLabel,
       labelStyle: labelStyle,
+      quality: widget.quality,
       positionKey: const ValueKey('apple-player-position'),
       durationKey: const ValueKey('apple-player-duration'),
     );
@@ -6037,6 +6041,7 @@ class _PlaybackTimelineLabels extends StatelessWidget {
     required this.positionLabel,
     required this.durationLabel,
     required this.labelStyle,
+    this.quality = const _PlaybackTimelineQuality(),
     required this.positionKey,
     required this.durationKey,
   });
@@ -6044,6 +6049,7 @@ class _PlaybackTimelineLabels extends StatelessWidget {
   final String positionLabel;
   final String durationLabel;
   final TextStyle? labelStyle;
+  final _PlaybackTimelineQuality quality;
   final Key positionKey;
   final Key durationKey;
 
@@ -6098,7 +6104,7 @@ class _PlaybackTimelineLabels extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: pillFits
-                        ? const Center(child: _PlaybackTimelineQuality())
+                        ? Center(child: quality)
                         : const SizedBox.shrink(),
                   ),
                 ),
@@ -6121,7 +6127,7 @@ class _PlaybackTimelineLabels extends StatelessWidget {
       if (pillFits) return clocks;
       // Large accessibility fonts can consume the entire clock row. Keep the
       // capsule in this label group instead of overflowing into its controls.
-      return Column(children: [clocks, const _PlaybackTimelineQuality()]);
+      return Column(children: [clocks, quality]);
     },
   );
 }
@@ -6306,7 +6312,11 @@ String? _localAudioQualitySource(
 }
 
 class _PlaybackTimelineQuality extends ConsumerWidget {
-  const _PlaybackTimelineQuality();
+  const _PlaybackTimelineQuality({this.useControlForeground = false});
+
+  // Apple Music uses the playback control foreground for its title. The
+  // other styles use the dedicated playback title color.
+  final bool useControlForeground;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -6392,7 +6402,9 @@ class _PlaybackTimelineQuality extends ConsumerWidget {
       fontSize: 10,
       height: 1.2,
       fontWeight: FontWeight.w600,
-      color: AppColors.playbackSecondaryControlForegroundFor(context),
+      color: useControlForeground
+          ? AppColors.playbackControlForegroundFor(context)
+          : AppColors.playbackTitleFor(context),
     );
     final primary = upgrading ? strings.improvingAudioQuality : label!;
     return PlayerControlsCapsule(
@@ -6450,7 +6462,11 @@ class _PlaybackTimelineQuality extends ConsumerWidget {
                   color: style?.color,
                 ),
                 const SizedBox(width: 4),
-                Flexible(child: primaryText),
+                Flexible(
+                  child: upgrading && !MediaQuery.disableAnimationsOf(context)
+                      ? _QualityUpgradePulse(child: primaryText)
+                      : primaryText,
+                ),
                 if (showSource) ...[
                   const SizedBox(width: 8),
                   Text(
@@ -6468,6 +6484,79 @@ class _PlaybackTimelineQuality extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// A slow, paint-only pulse on the upgrade message. Its clock exists only
+/// while the upgrade label is visible and motion is permitted.
+class _QualityUpgradePulse extends StatefulWidget {
+  const _QualityUpgradePulse({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_QualityUpgradePulse> createState() => _QualityUpgradePulseState();
+}
+
+class _QualityUpgradePulseState extends State<_QualityUpgradePulse>
+    with WidgetsBindingObserver {
+  final _vsync = FrameRateTickerProvider(maxFramesPerSecond: 30);
+  late final AnimationController _controller;
+  late final Animation<double> _opacity;
+  bool _appIsActive = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _appIsActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _controller = AnimationController(
+      vsync: _vsync,
+      duration: const Duration(milliseconds: 1500),
+      value: 1,
+    );
+    _opacity = _controller
+        .drive(CurveTween(curve: Curves.easeInOutSine))
+        .drive(Tween<double>(begin: .76, end: 1));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _vsync.setDisplayRefreshRate(View.of(context).display.refreshRate);
+    _syncMotion();
+  }
+
+  void _syncMotion() {
+    _vsync.enabled = _appIsActive;
+    if (_appIsActive) {
+      if (!_controller.isAnimating) _controller.repeat(reverse: true);
+    } else {
+      _controller.stop();
+      _controller.value = 1;
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appIsActive = state == AppLifecycleState.resumed;
+    _syncMotion();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.dispose();
+    _vsync.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    key: const ValueKey('player-audio-quality-upgrade-pulse'),
+    opacity: _opacity,
+    child: widget.child,
+  );
 }
 
 class _ArtworkAudioQualityOverlay extends ConsumerWidget {

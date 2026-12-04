@@ -66,7 +66,7 @@ class JustAudioPlayerService
     BStreamEqualizer? Function(AudioPlayer player)? bstreamEqualizerForPlayer,
     bool? supportsSkipSilence,
     Duration skipSilenceWriteTimeout = const Duration(seconds: 2),
-    Duration operationTimeout = const Duration(seconds: 45),
+    Duration operationTimeout = const Duration(seconds: 60),
     JustAudioOperationDeadline? operationDeadline,
     JustAudioRemoteDiagnosticProbe? remoteDiagnosticProbe,
   }) : _notificationArtworkService =

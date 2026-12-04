@@ -28,6 +28,19 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+135 — 2026-12-04
+
+### Changed
+
+- Match the playback quality label to the song title color in all player
+  styles, and gently pulse the label while audio quality is being upgraded.
+- Support verified 16-bit and 24-bit FLAC from audio add-ons, preferring the
+  highest available recording quality.
+- Improve recovery of external audio streams and downloads on slow or
+  intermittent connections, including safe retries, continuation of partial
+  downloads and playback from the last position.
+- Use Android versionCode 4135 for in-place updates.
+
 ## 1.3.1+134 — 2026-12-04
 
 ### Added

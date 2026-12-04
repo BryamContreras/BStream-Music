@@ -19,6 +19,15 @@ class AudioFormatDetails {
   /// Source precision; never the decoded/output PCM precision of the device.
   final int? bitDepth;
 
+  /// Supported verified external FLAC renditions, including CD and Hi-Res.
+  /// This describes source precision, independently of the output device.
+  bool get isSupportedExternalFlac =>
+      codec?.trim().toLowerCase() == 'flac' &&
+      (bitDepth == 16 || bitDepth == 24) &&
+      (sampleRate ?? 0) >= 44100 &&
+      (sampleRate ?? 0) <= 192000 &&
+      channels == 2;
+
   /// Source resolution above 16-bit/48 kHz, only for verified lossless codecs.
   bool get isHighResolution =>
       isLossless && ((bitDepth ?? 0) > 16 || (sampleRate ?? 0) > 48000);

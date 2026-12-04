@@ -562,6 +562,8 @@ class _ExtensionLookup extends AudioExtensionResolver {
     TrackInfo track, {
     required List<AudioExtension> extensions,
     bool forDownload = false,
+    bool allowCached = true,
+    Uri? preferredManifestUri,
     bool Function()? shouldContinue,
   }) async {
     lookups++;
@@ -598,6 +600,7 @@ class _JioLookup extends JioSaavnAudioResolver {
   Future<AudioStreamResolution?> findUpgrade(
     TrackInfo track, {
     int? currentBitrate,
+    bool allowCached = true,
     bool Function()? shouldContinue,
   }) async {
     lookups++;

@@ -55,6 +55,7 @@ class JioSaavnAudioResolver {
   Future<AudioStreamResolution?> findUpgrade(
     TrackInfo track, {
     int? currentBitrate,
+    bool allowCached = true,
     bool Function()? shouldContinue,
   }) async {
     final bitrate = currentBitrate ?? track.streamBitrate;
@@ -78,7 +79,7 @@ class JioSaavnAudioResolver {
       track.duration!.inSeconds,
     ]);
     final cached = _cache.remove(key);
-    if (cached != null && _now().isBefore(cached.expiresAt)) {
+    if (allowCached && cached != null && _now().isBefore(cached.expiresAt)) {
       _cache[key] = cached;
       return cached.resolution;
     }

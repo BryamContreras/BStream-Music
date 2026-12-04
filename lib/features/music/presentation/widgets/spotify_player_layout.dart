@@ -449,6 +449,7 @@ class _SpotifyPlayerControls extends ConsumerWidget {
         SizedBox(height: gap),
         _AppleMusicTimeline(
           strings: strings,
+          quality: const _PlaybackTimelineQuality(),
           compact: compact,
           trackHeight: 3,
           sliderHeight: 24,

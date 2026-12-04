@@ -2898,6 +2898,87 @@ void main() {
   });
 
   test(
+    'external stream reconnect resumes the same FLAC at its last position',
+    () async {
+      final player = _FakePlayerService();
+      final delay = _ControlledRetryDelay();
+      final resolver = _SequencedAudioResolver([
+        const AudioStreamResolution(
+          source: AudioStreamSource.audioExtension,
+          streamUrl: 'https://media.example/lossless.flac',
+          streamExtension: 'flac',
+          codec: 'flac',
+          bitDepth: 24,
+          sampleRate: 96000,
+          channels: 2,
+        ),
+      ]);
+      final container = _container(
+        player,
+        audioResolver: resolver,
+        retryDelay: delay.call,
+      );
+      addTearDown(container.dispose);
+      final track = _unresolvedRemoteTrack(
+        'flac-reconnect',
+      ).copyWith(duration: const Duration(minutes: 4));
+      await container.read(playerControllerProvider.future);
+      final controller = container.read(playerControllerProvider.notifier);
+      await controller.playRemote(track);
+      expect(
+        player.playedRemote.single.streamSource,
+        AudioStreamSource.audioExtension.name,
+      );
+
+      const position = Duration(seconds: 54);
+      player.emit(
+        player.currentSnapshot.copyWith(
+          status: PlayerStatus.failed,
+          position: position,
+          errorMessage: 'Connection reset',
+        ),
+      );
+      await _waitUntil(() => delay.durations.length == 1);
+      expect(
+        container.read(playerControllerProvider).value?.position,
+        position,
+      );
+      delay.releaseNext();
+      await _waitUntil(() => player.playedRemote.length == 2);
+      expect(
+        player.playedRemote.last.streamUrl,
+        player.playedRemote.first.streamUrl,
+      );
+      expect(player.playedRemote.last.streamBitDepth, 24);
+      expect(player.initialPositions.last, position);
+      expect(resolver.resolveCalls, 1);
+
+      await _flushCompletion();
+      const laterPosition = Duration(seconds: 70);
+      player.emit(
+        player.currentSnapshot.copyWith(
+          status: PlayerStatus.failed,
+          position: laterPosition,
+          errorMessage: 'Connection timed out',
+        ),
+      );
+      await _waitUntil(() => delay.durations.length == 2);
+      await controller.pause();
+      delay.releaseNext();
+      await _flushCompletion();
+      expect(player.playedRemote, hasLength(2));
+      expect(
+        container.read(playerControllerProvider).value?.status,
+        PlayerStatus.paused,
+      );
+      expect(
+        container.read(playerControllerProvider).value?.position,
+        laterPosition,
+      );
+    },
+  );
+
+  test(
     'remote playback retries the complete resolver chain twice and then succeeds',
     () async {
       final player = _FakePlayerService();

@@ -52,6 +52,7 @@ import androidx.media3.common.TrackGroup;
 import androidx.media3.exoplayer.dash.DashMediaSource; // Deprecated
 import androidx.media3.exoplayer.hls.HlsMediaSource; // Deprecated
 import androidx.media3.exoplayer.trackselection.TrackSelectionArray;
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
@@ -85,6 +86,13 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
     private static final long BUFFER_POSITION_BROADCAST_INTERVAL_MS = 500L;
     private static final long SKIPPED_POSITION_POLL_INTERVAL_MS = 200L;
     private static final long SKIPPED_POSITION_DRIFT_THRESHOLD_MS = 200L;
+    private static final class BStreamLoadErrorHandlingPolicy extends DefaultLoadErrorHandlingPolicy {
+        @Override
+        public int getMinimumLoadableRetryCount(int dataType) {
+            // Retain Media3's larger retry budget for progressive live audio.
+            return Math.max(4, super.getMinimumLoadableRetryCount(dataType));
+        }
+    }
 
     private static Random random = new Random();
 
@@ -762,12 +770,14 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         switch ((String)map.get("type")) {
         case "progressive":
             return new ProgressiveMediaSource.Factory(buildDataSourceFactory(mapGet(map, "headers")), buildExtractorsFactory(mapGet(map, "options")))
+                    .setLoadErrorHandlingPolicy(new BStreamLoadErrorHandlingPolicy())
                     .createMediaSource(new MediaItem.Builder()
                             .setUri(Uri.parse((String)map.get("uri")))
                             .setTag(id)
                             .build());
         case "dash":
             return new DashMediaSource.Factory(buildDataSourceFactory(mapGet(map, "headers")))
+                    .setLoadErrorHandlingPolicy(new BStreamLoadErrorHandlingPolicy())
                     .createMediaSource(new MediaItem.Builder()
                             .setUri(Uri.parse((String)map.get("uri")))
                             .setMimeType(MimeTypes.APPLICATION_MPD)
@@ -775,6 +785,7 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
                             .build());
         case "hls":
             return new HlsMediaSource.Factory(buildDataSourceFactory(mapGet(map, "headers")))
+                    .setLoadErrorHandlingPolicy(new BStreamLoadErrorHandlingPolicy())
                     .createMediaSource(new MediaItem.Builder()
                             .setUri(Uri.parse((String)map.get("uri")))
                             .setMimeType(MimeTypes.APPLICATION_M3U8)
@@ -868,6 +879,8 @@ public class AudioPlayer implements MethodCallHandler, Player.Listener, Metadata
         }
         DefaultHttpDataSource.Factory httpDataSourceFactory = new DefaultHttpDataSource.Factory()
             .setUserAgent(userAgent)
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(30000)
             .setAllowCrossProtocolRedirects(true);
         if (stringHeaders != null && stringHeaders.size() > 0) {
             httpDataSourceFactory.setDefaultRequestProperties(stringHeaders);

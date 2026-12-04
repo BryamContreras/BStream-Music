@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,6 +9,7 @@ import '../../features/music/domain/entities/track_info.dart';
 import '../downloader/audio_stream_resolver.dart';
 import '../jiosaavn/jiosaavn_recording_matcher.dart';
 import 'audio_extension.dart';
+import 'audio_format_details.dart';
 import 'audio_source_policy.dart';
 import 'bounded_audio_http_transport.dart';
 import 'flac_stream_info.dart';
@@ -61,15 +63,18 @@ class AudioExtensionResolver {
     'Accept-Encoding': 'identity',
     'User-Agent': _appUserAgent,
   };
-  static const _manifestTimeout = Duration(milliseconds: 2500);
-  static const _searchTimeout = Duration(seconds: 5);
-  static const _streamTimeout = Duration(seconds: 4);
-  static const _mediaProbeTimeout = Duration(seconds: 6);
-  static const _lookupTimeout = Duration(seconds: 8);
-  static const _downloadMediaProbeTimeout = Duration(seconds: 18);
-  static const _downloadLookupTimeout = Duration(seconds: 24);
+  static const _manifestTimeout = Duration(seconds: 5);
+  static const _searchTimeout = Duration(seconds: 8);
+  static const _streamTimeout = Duration(seconds: 8);
+  static const _mediaProbeTimeout = Duration(seconds: 14);
+  static const _lookupTimeout = Duration(seconds: 20);
+  static const _downloadMediaProbeTimeout = Duration(seconds: 28);
+  static const _downloadLookupTimeout = Duration(seconds: 55);
+  static const _totalLookupTimeout = Duration(seconds: 35);
+  static const _totalDownloadLookupTimeout = Duration(seconds: 90);
   static const _manifestTtl = Duration(minutes: 10);
   static const _verifiedStreamTtl = Duration(minutes: 1);
+  static const _maximumMatchingCandidates = 5;
 
   final BoundedAudioHttpTransport _transport;
   final DateTime Function() _now;
@@ -229,6 +234,8 @@ class AudioExtensionResolver {
     TrackInfo track, {
     required List<AudioExtension> extensions,
     bool forDownload = false,
+    Uri? preferredManifestUri,
+    bool allowCached = true,
     bool Function()? shouldContinue,
   }) async {
     final duration = track.duration;
@@ -239,16 +246,36 @@ class AudioExtensionResolver {
     final mediaProbeTimeout = forDownload
         ? _downloadMediaProbeTimeout
         : _mediaProbeTimeout;
+    final totalTimeout = forDownload
+        ? _totalDownloadLookupTimeout
+        : _totalLookupTimeout;
+    final totalElapsed = Stopwatch()..start();
     bool stillSelected() => !_disposed && (shouldContinue?.call() ?? true);
+    AudioStreamResolution? best;
+    AudioExtension? bestExtension;
 
-    for (final extension in extensions) {
+    final ordered = preferredManifestUri == null
+        ? extensions
+        : [
+            ...extensions.where(
+              (source) => source.manifestUri == preferredManifestUri,
+            ),
+            ...extensions.where(
+              (source) => source.manifestUri != preferredManifestUri,
+            ),
+          ];
+    for (final extension in ordered) {
       if (!stillSelected()) return null;
+      if (totalElapsed.elapsed >= totalTimeout) break;
       if (!extension.enabled || (forDownload && !extension.allowDownloads)) {
         continue;
       }
       // A slow preferred source must leave time for the next source.
       final elapsed = Stopwatch()..start();
-      Duration timeRemaining() => lookupTimeout - elapsed.elapsed;
+      Duration timeRemaining() => _limitTimeout(
+        lookupTimeout - elapsed.elapsed,
+        totalTimeout - totalElapsed.elapsed,
+      );
       bool current() => stillSelected() && timeRemaining() > Duration.zero;
       try {
         _Manifest? manifest;
@@ -266,18 +293,17 @@ class AudioExtensionResolver {
         // Streaming and downloads share this resolver. Reuse a recent FLAC
         // probe only for the same recording and an eligible download source.
         final verified = _lastVerifiedStream;
+        final AudioStreamResolution? resolution;
         if (forDownload &&
+            allowCached &&
             verified != null &&
             verified.manifestUri == extension.manifestUri &&
             verified.extensionId == extension.id &&
             verified.trackId == track.id &&
             verified.duration == duration &&
             _now().isBefore(verified.expiresAt)) {
-          return verified.resolution;
-        }
-
-        final AudioStreamResolution? resolution;
-        if (manifest == null) {
+          resolution = verified.resolution;
+        } else if (manifest == null) {
           resolution = await _findMonochrome(
             extension,
             track,
@@ -297,24 +323,38 @@ class AudioExtensionResolver {
             probeTimeout: mediaProbeTimeout,
           );
         }
-        if (!current() || resolution == null) continue;
-        if (!forDownload && track.id.isNotEmpty) {
-          _lastVerifiedStream = (
-            manifestUri: extension.manifestUri,
-            extensionId: extension.id,
-            trackId: track.id,
-            duration: duration,
-            resolution: resolution,
-            expiresAt: _now().add(_verifiedStreamTtl),
-          );
+        if (!stillSelected()) return null;
+        if (resolution == null) continue;
+        if (_betterFlac(resolution, best)) {
+          best = resolution;
+          bestExtension = extension;
         }
-        return resolution;
+        if (extension.manifestUri == preferredManifestUri ||
+            _maximumFlacQuality(resolution)) {
+          best = resolution;
+          bestExtension = extension;
+          break;
+        }
       } on Exception {
         // An optional source can miss, time out or become unavailable while
         // the already-selected stream continues playing.
       }
     }
-    return null;
+    if (!stillSelected()) return null;
+    if (best != null &&
+        bestExtension != null &&
+        !forDownload &&
+        track.id.isNotEmpty) {
+      _lastVerifiedStream = (
+        manifestUri: bestExtension.manifestUri,
+        extensionId: bestExtension.id,
+        trackId: track.id,
+        duration: duration,
+        resolution: best,
+        expiresAt: _now().add(_verifiedStreamTtl),
+      );
+    }
+    return best;
   }
 
   Future<_Manifest> _manifest(Uri uri, {bool refresh = false}) async {
@@ -360,14 +400,52 @@ class AudioExtensionResolver {
     required Duration Function() timeout,
     required Duration probeTimeout,
   }) async {
+    AudioStreamResolution? best;
+    for (final quality in manifest.qualities) {
+      if (!current()) break;
+      try {
+        final audio = await _findRecordingAtQuality(
+          manifest,
+          quality,
+          track,
+          queries,
+          current: current,
+          timeout: timeout,
+          probeTimeout: probeTimeout,
+        );
+        if (audio != null && _betterFlac(audio, best)) {
+          best = audio;
+        }
+        if (best != null && _maximumFlacQuality(best)) break;
+      } on AudioExtensionException catch (error) {
+        if (error.reason == AudioExtensionError.restricted) rethrow;
+        // An advertised quality may be unavailable for this recording.
+      } on Exception {
+        // Keep a verified result while checking other available renditions.
+      }
+    }
+    return best;
+  }
+
+  Future<AudioStreamResolution?> _findRecordingAtQuality(
+    _Manifest manifest,
+    String quality,
+    TrackInfo track,
+    List<String> queries, {
+    required bool Function() current,
+    required Duration Function() timeout,
+    required Duration probeTimeout,
+  }) async {
     final attempted = <String>{};
+    AudioStreamResolution? best;
     for (final query in queries) {
-      if (!current() || attempted.length >= 3) return null;
+      if (!current() || attempted.length >= _maximumMatchingCandidates) break;
       final response = await _json(
-        manifest.endpoint(['search'], {'q': query}),
+        manifest.endpoint(['search'], quality, {'q': query}),
         timeout: _limitTimeout(timeout(), _searchTimeout),
+        shouldContinue: current,
       );
-      if (!current()) return null;
+      if (!current()) return best;
       final rows = response?['tracks'];
       if (rows is! List) continue;
       final results = <String, _Candidate>{};
@@ -385,25 +463,29 @@ class AudioExtensionResolver {
         allowMissingDuration: true,
       );
       for (final match in matches) {
-        if (!current() || attempted.length >= 3) return null;
+        if (!current() || attempted.length >= _maximumMatchingCandidates) {
+          break;
+        }
         if (!attempted.add(match.id)) continue;
         try {
           final candidate = results[match.id]!;
           Map<Object?, Object?>? stream;
           if (manifest.hasStream) {
             stream = await _json(
-              manifest.endpoint(['stream', match.id]),
+              manifest.endpoint(['stream', match.id], quality),
               timeout: _limitTimeout(timeout(), _streamTimeout),
+              shouldContinue: current,
             );
             if (stream == null && candidate.streamUrl == null && current()) {
               // Older bridges use a query argument for the same opaque ID.
               stream = await _json(
-                manifest.endpoint(['stream'], {'id': match.id}),
+                manifest.endpoint(['stream'], quality, {'id': match.id}),
                 timeout: _limitTimeout(timeout(), _streamTimeout),
+                shouldContinue: current,
               );
             }
           }
-          if (!current()) return null;
+          if (!current()) return best;
           if (stream != null &&
               (_flag(stream['encrypted']) ||
                   !const {'none', 'direct', ''}.contains(
@@ -428,16 +510,23 @@ class AudioExtensionResolver {
             formatId: sha256.convert(utf8.encode(identity)).toString(),
             headers: _mediaHeaders(stream?['headers']),
             timeout: _limitTimeout(timeout(), probeTimeout),
+            shouldContinue: current,
           );
-          if (audio != null) return audio;
+          if (audio != null && _betterFlac(audio, best)) {
+            best = audio;
+          }
+          if (best != null && _maximumFlacQuality(best)) return best;
         } on AudioExtensionException catch (error) {
           if (error.reason == AudioExtensionError.restricted) rethrow;
         } on Exception {
           // A bad rendition does not disqualify the other verified matches.
         }
       }
+      // A broader title-only query is a fallback for the primary query, not
+      // a reason to search unrelated releases after verifying this recording.
+      if (best != null) break;
     }
-    return null;
+    return best;
   }
 
   Future<AudioStreamResolution?> _findMonochrome(
@@ -450,18 +539,22 @@ class AudioExtensionResolver {
     required bool forDownload,
   }) async {
     final attempted = <String>{};
+    AudioStreamResolution? best;
     for (final query in queries) {
-      if (!current()) return null;
+      if (!current()) break;
       final result = await _jsonDocument(
         MonochromeAudioSource.searchUri(extension.manifestUri, query),
         timeout: _limitTimeout(timeout(), _searchTimeout),
+        shouldContinue: current,
       );
       final matches = _matcher.rankedMatches(
         track,
         MonochromeAudioSource.parseSearch(result.body),
       );
       for (final match in matches) {
-        if (!current() || attempted.length >= 3) return null;
+        if (!current() || attempted.length >= _maximumMatchingCandidates) {
+          break;
+        }
         if (!attempted.add(match.id)) continue;
         final identity = '${extension.manifestUri}\u0000${match.id}';
         try {
@@ -474,25 +567,37 @@ class AudioExtensionResolver {
               'Accept': 'audio/flac, application/octet-stream, */*',
             },
             timeout: _limitTimeout(timeout(), probeTimeout),
+            shouldContinue: current,
             // Monochrome can send range headers promptly and stall before the
             // first bytes. Probe the same GET used by the full download, then
             // close it as soon as STREAMINFO has arrived.
             requestRange: !forDownload,
           );
-          if (audio != null) return audio;
+          if (audio != null && _betterFlac(audio, best)) {
+            best = audio;
+          }
+          if (best != null && _maximumFlacQuality(best)) return best;
+        } on AudioExtensionException catch (error) {
+          if (error.reason == AudioExtensionError.restricted) rethrow;
         } on Exception {
           // Continue when one rendition's CDN is slow or unavailable.
         }
       }
+      if (best != null || attempted.length >= _maximumMatchingCandidates) break;
     }
-    return null;
+    return best;
   }
 
   Future<Map<Object?, Object?>?> _json(
     Uri uri, {
     required Duration timeout,
+    bool Function()? shouldContinue,
   }) async {
-    final document = await _jsonDocument(uri, timeout: timeout);
+    final document = await _jsonDocument(
+      uri,
+      timeout: timeout,
+      shouldContinue: shouldContinue,
+    );
     final body = document.body;
     if (body == null) return null;
     if (body is Map<Object?, Object?>) return body;
@@ -502,8 +607,14 @@ class AudioExtensionResolver {
   Future<({Uri uri, Object? body})> _jsonDocument(
     Uri uri, {
     required Duration timeout,
+    bool Function()? shouldContinue,
   }) async {
-    final result = await _get(uri, headers: _jsonHeaders, timeout: timeout);
+    final result = await _get(
+      uri,
+      headers: _jsonHeaders,
+      timeout: timeout,
+      shouldContinue: shouldContinue,
+    );
     final response = result.response;
     if (response.statusCode == 404 || response.statusCode == 204) {
       return (uri: result.uri, body: null);
@@ -529,24 +640,60 @@ class AudioExtensionResolver {
     required Map<String, String> headers,
     required Duration timeout,
     bool requestRange = true,
+    bool Function()? shouldContinue,
   }) async {
-    final result = await _get(
+    final elapsed = Stopwatch()..start();
+    Future<
+      ({
+        Uri uri,
+        BoundedAudioHttpResponse response,
+        Map<String, String> headers,
+      })
+    >
+    probe(bool range, Duration budget) => _get(
       uri,
       headers: {
         ...headers,
-        if (requestRange) 'Range': 'bytes=0-${FlacStreamInfo.prefixLength - 1}',
+        if (range) 'Range': 'bytes=0-${FlacStreamInfo.prefixLength - 1}',
         'Accept-Encoding': 'identity',
       },
-      timeout: timeout,
+      timeout: budget,
       probe: true,
+      shouldContinue: shouldContinue,
     );
+    // Some origins implement a regular GET but reject or stall ranged GETs.
+    // Keep a bounded portion of the same deadline for a regular-prefix probe.
+    final rangeBudget = _limitTimeout(timeout, const Duration(seconds: 8));
+    ({Uri uri, BoundedAudioHttpResponse response, Map<String, String> headers})?
+    result;
+    try {
+      result = await probe(requestRange, requestRange ? rangeBudget : timeout);
+    } on Exception catch (error) {
+      if (!requestRange || !_isTransientNetworkError(error)) rethrow;
+    }
+    if (shouldContinue?.call() == false) return null;
+    if (requestRange &&
+        (result == null ||
+            const {400, 405, 416, 501}.contains(result.response.statusCode) ||
+            (result.response.statusCode == 206 &&
+                _flacContentLength(result.response) == null)) &&
+        timeout - elapsed.elapsed > Duration.zero) {
+      result = await probe(false, timeout - elapsed.elapsed);
+    }
+    if (result == null) return null;
     final response = result.response;
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw const AudioExtensionException(AudioExtensionError.restricted);
+    }
     if (response.statusCode != 200 && response.statusCode != 206) return null;
     final info = FlacStreamInfo.fromPrefix(response.body);
     if (info == null ||
-        info.sampleRate != 44100 ||
-        info.channels != 2 ||
-        info.bitDepth != 16 ||
+        !AudioFormatDetails(
+          codec: 'flac',
+          sampleRate: info.sampleRate,
+          bitDepth: info.bitDepth,
+          channels: info.channels,
+        ).isSupportedExternalFlac ||
         info.sampleCount == 0) {
       return null;
     }
@@ -559,15 +706,7 @@ class AudioExtensionResolver {
         (duration - measuredDuration).abs() > audioUpgradeDurationTolerance) {
       return null;
     }
-    final length = switch (response.statusCode) {
-      206 => int.tryParse(
-        RegExp(
-              '^bytes 0-${FlacStreamInfo.prefixLength - 1}/([0-9]+)\$',
-            ).firstMatch(response.headers['content-range'] ?? '')?.group(1) ??
-            '',
-      ),
-      _ => int.tryParse(response.headers['content-length'] ?? ''),
-    };
+    final length = _flacContentLength(response);
     if ((response.statusCode == 206 && length == null) ||
         (length != null &&
             (length <= FlacStreamInfo.prefixLength ||
@@ -581,11 +720,15 @@ class AudioExtensionResolver {
       streamExtension: 'flac',
       streamMimeType: 'audio/flac',
       codec: 'flac',
-      formatId: formatId,
+      formatId: sha256.convert([
+        ...utf8.encode(formatId),
+        ...response.body.take(FlacStreamInfo.prefixLength),
+      ]).toString(),
       bitrate: bitrate,
       sampleRate: info.sampleRate,
       channels: info.channels,
       bitDepth: info.bitDepth,
+      contentLength: length,
       rangedContentLength:
           response.statusCode == 206 ||
               response.headers['accept-ranges']?.toLowerCase() == 'bytes'
@@ -598,6 +741,17 @@ class AudioExtensionResolver {
     );
   }
 
+  int? _flacContentLength(BoundedAudioHttpResponse response) =>
+      switch (response.statusCode) {
+        206 => int.tryParse(
+          RegExp(
+                '^bytes 0-${FlacStreamInfo.prefixLength - 1}/([0-9]+)\$',
+              ).firstMatch(response.headers['content-range'] ?? '')?.group(1) ??
+              '',
+        ),
+        _ => int.tryParse(response.headers['content-length'] ?? ''),
+      };
+
   Future<
     ({Uri uri, BoundedAudioHttpResponse response, Map<String, String> headers})
   >
@@ -606,16 +760,46 @@ class AudioExtensionResolver {
     required Map<String, String> headers,
     required Duration timeout,
     bool probe = false,
+    bool Function()? shouldContinue,
   }) async {
     final elapsed = Stopwatch()..start();
-    for (var remainingRedirects = 2; ; remainingRedirects--) {
-      final response = await _transport.get(
-        uri,
-        headers: headers,
-        maximumBytes: probe ? FlacStreamInfo.prefixLength : 256 * 1024,
-        readPrefix: probe,
-        timeout: timeout - elapsed.elapsed,
-      );
+    bool current() => !_disposed && (shouldContinue?.call() ?? true);
+    var remainingRedirects = 2;
+    var remainingRetries = 1;
+    Future<bool> retry([BoundedAudioHttpResponse? response]) async {
+      if (remainingRetries == 0 || !current()) return false;
+      final seconds = int.tryParse(response?.headers['retry-after'] ?? '');
+      final wait = seconds != null && seconds > 0
+          ? Duration(seconds: seconds)
+          : const Duration(milliseconds: 250);
+      if (timeout - elapsed.elapsed <= wait) return false;
+      remainingRetries--;
+      await Future<void>.delayed(wait);
+      return current() && timeout - elapsed.elapsed > Duration.zero;
+    }
+
+    while (current()) {
+      final remaining = timeout - elapsed.elapsed;
+      if (remaining <= Duration.zero) {
+        throw TimeoutException('Audio source request exceeded deadline');
+      }
+      final BoundedAudioHttpResponse response;
+      try {
+        response = await _transport.get(
+          uri,
+          headers: headers,
+          maximumBytes: probe ? FlacStreamInfo.prefixLength : 256 * 1024,
+          readPrefix: probe,
+          timeout: remaining,
+        );
+      } on Exception catch (error) {
+        if (_isTransientNetworkError(error) && await retry()) continue;
+        rethrow;
+      }
+      if (const {408, 429, 500, 502, 503, 504}.contains(response.statusCode) &&
+          await retry(response)) {
+        continue;
+      }
       if (!const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
         return (uri: uri, response: response, headers: headers);
       }
@@ -628,6 +812,7 @@ class AudioExtensionResolver {
           (!probe && redirected.origin != uri.origin)) {
         throw const AudioExtensionException(AudioExtensionError.unavailable);
       }
+      remainingRedirects--;
       if (redirected.origin != uri.origin) {
         headers = Map.of(headers)
           ..remove('Referer')
@@ -635,6 +820,7 @@ class AudioExtensionResolver {
       }
       uri = redirected;
     }
+    throw const AudioExtensionException(AudioExtensionError.unavailable);
   }
 
   Future<void> dispose() async {
@@ -650,12 +836,37 @@ class AudioExtensionResolver {
 Duration _limitTimeout(Duration remaining, Duration limit) =>
     remaining < limit ? remaining : limit;
 
+bool _betterFlac(
+  AudioStreamResolution candidate,
+  AudioStreamResolution? current,
+) =>
+    current == null ||
+    candidate.bitDepth! > current.bitDepth! ||
+    (candidate.bitDepth == current.bitDepth &&
+        candidate.sampleRate! > current.sampleRate!);
+
+// The decoder supports the selected source range up to stereo 24-bit/192 kHz.
+// Once verified, no other supported FLAC can improve on this result.
+bool _maximumFlacQuality(AudioStreamResolution audio) =>
+    audio.bitDepth == 24 && audio.sampleRate == 192000;
+
+bool _isTransientNetworkError(Object error) =>
+    error is TimeoutException ||
+    error is SocketException ||
+    error is HttpException;
+
 class _Manifest {
-  const _Manifest(this.extension, this.hasStream, this.parameters);
+  const _Manifest(
+    this.extension,
+    this.hasStream,
+    this.parameters,
+    this.qualities,
+  );
 
   final AudioExtension extension;
   final bool hasStream;
   final Map<String, String> parameters;
+  final List<String> qualities;
 
   static _Manifest parse(Uri manifestUri, Map<Object?, Object?>? body) {
     final id = audioExtensionText(body?['id'], maximumLength: 256);
@@ -695,12 +906,15 @@ class _Manifest {
     );
     final settings = body['settings'];
     final parameters = <String, String>{};
-    var quality = 'LOSSLESS';
+    var qualities = const ['LOSSLESS'];
     if (settings is List) {
       for (final setting in settings.whereType<Map>().take(20)) {
         final key = audioExtensionText(setting['key'], maximumLength: 128);
         if (key == 'quality' || key == 'audio_quality') {
-          quality = _cdQualityOption(setting['options']) ?? quality;
+          qualities = _losslessQualityOptions(
+            setting['options'],
+            setting['default'],
+          );
         } else if (key != null && !const {'q', 'atmos'}.contains(key)) {
           final value = setting['default'];
           final text = switch (value) {
@@ -711,18 +925,27 @@ class _Manifest {
         }
       }
     }
-    parameters['quality'] = quality;
     return _Manifest(
       extension,
       resources is! List || resources.contains('stream'),
       parameters,
+      qualities,
     );
   }
 
-  Uri endpoint(List<String> path, [Map<String, String> query = const {}]) {
+  Uri endpoint(
+    List<String> path,
+    String quality, [
+    Map<String, String> query = const {},
+  ]) {
     final uri = extension.manifestUri;
     return _withPath(uri, [..._baseSegments(uri), ...path]).replace(
-      queryParameters: {...uri.queryParametersAll, ...parameters, ...query},
+      queryParameters: {
+        ...uri.queryParametersAll,
+        ...parameters,
+        'quality': quality,
+        ...query,
+      },
     );
   }
 }
@@ -794,11 +1017,13 @@ bool _flag(Object? value, {bool falseValue = false}) =>
       '$value'.toLowerCase().trim(),
     );
 
-String? _cdQualityOption(Object? value) {
-  if (value is! List) return null;
-  String? preferred;
-  var preferredScore = 0;
-  for (final option in value.take(20)) {
+List<String> _losslessQualityOptions(Object? value, Object? defaultValue) {
+  final options = <String, int>{};
+  for (final option in [
+    if (value is List) ...value.take(20),
+    // A manifest may expose just the default instead of its option list.
+    if (value is! List || value.isEmpty) defaultValue,
+  ]) {
     final raw = option is Map ? option['value'] : option;
     if (raw is! String && raw is! num) continue;
     final key = audioExtensionText('$raw', maximumLength: 128);
@@ -806,33 +1031,49 @@ String? _cdQualityOption(Object? value) {
     final label = '${option is Map ? option['label'] ?? '' : ''} $key'
         .toLowerCase()
         .replaceAll('_', ' ');
-    if (RegExp(r'\b(hi[ -]?res|aac|mp3|opus|vorbis|alac)\b').hasMatch(label)) {
+    if (RegExp(
+      r'\b(aac|mp3|opus|vorbis|alac|m4a|atmos|lossy)\b',
+    ).hasMatch(label)) {
       continue;
     }
-    final depths = RegExp(r'\b(\d{1,2})[ -]?bit\b').allMatches(label);
-    if (depths.any((match) => match.group(1) != '16')) continue;
-    final rates = RegExp(
-      r'\b(\d{2,6}(?:[.,]\d+)?)\s*(khz|hz)\b',
-    ).allMatches(label);
-    if (rates.any((match) {
-      final number = double.parse(match.group(1)!.replaceAll(',', '.'));
-      return number != (match.group(2) == 'khz' ? 44.1 : 44100);
-    })) {
+    final depths = RegExp(
+      r'\b(\d{1,2})[ -]?bit\b',
+    ).allMatches(label).map((match) => int.parse(match.group(1)!)).toList();
+    if (depths.any((depth) => depth != 16 && depth != 24)) continue;
+    final rates = RegExp(r'\b(\d{2,6}(?:[.,]\d+)?)\s*(khz|hz)\b')
+        .allMatches(label)
+        .map((match) {
+          final number = double.parse(match.group(1)!.replaceAll(',', '.'));
+          return (number * (match.group(2) == 'khz' ? 1000 : 1)).round();
+        })
+        .toList();
+    if (rates.any((rate) => rate < 44100 || rate > 192000)) continue;
+    final highResolution = RegExp(r'\bhi[ -]?res\b').hasMatch(label);
+    if (!highResolution &&
+        depths.isEmpty &&
+        rates.isEmpty &&
+        !RegExp(r'\b(cd|lossless|flac)\b').hasMatch(label)) {
       continue;
     }
-    final score = RegExp(r'\bcd\b').hasMatch(label) || depths.isNotEmpty
-        ? 3
-        : rates.isNotEmpty
-        ? 2
-        : RegExp(r'\blossless\b').hasMatch(label)
-        ? 1
-        : 0;
-    if (score > preferredScore) {
-      preferred = key;
-      preferredScore = score;
-    }
+    // Unknown Hi-Res rate can be as high as 192 kHz. The actual FLAC prefix
+    // determines the accepted quality, never the unverified manifest label.
+    final depth = depths.isEmpty
+        ? (highResolution ? 24 : 16)
+        : depths.reduce((a, b) => a > b ? a : b);
+    final rate = rates.isEmpty
+        ? (highResolution || depth == 24 ? 192000 : 44100)
+        : rates.reduce((a, b) => a > b ? a : b);
+    final score = depth * 1000000 + rate;
+    if ((options[key] ?? 0) < score) options[key] = score;
   }
-  return preferred;
+  final ranked = options.entries.toList()
+    ..sort((a, b) {
+      final quality = b.value.compareTo(a.value);
+      return quality == 0 ? a.key.compareTo(b.key) : quality;
+    });
+  return ranked.isEmpty
+      ? const ['LOSSLESS']
+      : [for (final option in ranked) option.key];
 }
 
 Map<String, String> _mediaHeaders(Object? value) {

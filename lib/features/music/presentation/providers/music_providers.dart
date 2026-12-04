@@ -341,36 +341,51 @@ final innerTubePlaybackServiceProvider = Provider<InnerTubePlaybackService>((
 
 final downloaderServiceProvider = Provider<DownloaderService>((ref) {
   late final InnerTubeDownloadService service;
+  Future<AudioStreamResolution?> lookup(
+    String url,
+    TrackInfo? metadata,
+    AudioStreamResolution baseline,
+    bool Function() shouldContinue, {
+    bool refresh = false,
+  }) async {
+    final preference = ref
+        .read(settingsControllerProvider)
+        .value
+        ?.downloadAudioSourcePreference;
+    if (preference == null) return null;
+    bool canUpgrade() {
+      if (!shouldContinue()) return false;
+      final settings = ref.read(settingsControllerProvider).value;
+      return settings != null &&
+          settings.downloadAudioSourcePreference == preference &&
+          settings.hasHighQualityDownloadSource &&
+          (!preference.isJioSaavnOnly || settings.jioSaavnEnabled) &&
+          settings.downloadAudioQuality == AudioQualityProfile.high;
+    }
+
+    if (!canUpgrade()) return null;
+    final track = metadata ?? await service.getInfo(url);
+    if (!canUpgrade()) return null;
+    final upgrade =
+        await ref.read(
+          refresh
+              ? downloadAudioSourceRefreshLookupProvider
+              : downloadAudioSourceUpgradeLookupProvider,
+        )(
+          track,
+          currentBitrate: baseline.bitrate,
+          sourcePreference: preference,
+          shouldContinue: canUpgrade,
+        );
+    return canUpgrade() ? upgrade : null;
+  }
+
   service = InnerTubeDownloadService(
     playback: ref.watch(innerTubePlaybackServiceProvider),
     catalog: ref.watch(youtubeMusicSearchProvider),
-    audioUpgrade: (url, metadata, baseline, shouldContinue) async {
-      final preference = ref
-          .read(settingsControllerProvider)
-          .value
-          ?.downloadAudioSourcePreference;
-      if (preference == null) return null;
-      bool canUpgrade() {
-        if (!shouldContinue()) return false;
-        final settings = ref.read(settingsControllerProvider).value;
-        return settings != null &&
-            settings.downloadAudioSourcePreference == preference &&
-            settings.hasHighQualityDownloadSource &&
-            (!preference.isJioSaavnOnly || settings.jioSaavnEnabled) &&
-            settings.downloadAudioQuality == AudioQualityProfile.high;
-      }
-
-      if (!canUpgrade()) return null;
-      final track = metadata ?? await service.getInfo(url);
-      if (!canUpgrade()) return null;
-      final upgrade = await ref.read(downloadAudioSourceUpgradeLookupProvider)(
-        track,
-        currentBitrate: baseline.bitrate,
-        sourcePreference: preference,
-        shouldContinue: canUpgrade,
-      );
-      return canUpgrade() ? upgrade : null;
-    },
+    audioUpgrade: lookup,
+    refreshAudioUpgrade: (url, metadata, baseline, shouldContinue) =>
+        lookup(url, metadata, baseline, shouldContinue, refresh: true),
   );
   ref.onDispose(() => unawaited(service.dispose()));
   return service;

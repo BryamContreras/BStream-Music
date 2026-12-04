@@ -158,6 +158,7 @@ class RemotePlaybackRetryCoordinator {
     required void Function() onCancelled,
     required RemoteRetryTerminal onTerminal,
     required void Function() onStale,
+    List<Duration>? retryBackoffs,
   }) {
     final current = _retryInFlight;
     if (current != null && _retryInFlightKey == key) {
@@ -167,6 +168,7 @@ class RemotePlaybackRetryCoordinator {
     late final Future<void> tracked;
     tracked =
         _run(
+          retryBackoffs: retryBackoffs ?? backoffs,
           initialError: initialError,
           initialStackTrace: initialStackTrace,
           isCurrent: isCurrent,
@@ -190,6 +192,7 @@ class RemotePlaybackRetryCoordinator {
   }
 
   Future<void> _run({
+    required List<Duration> retryBackoffs,
     required Object initialError,
     required StackTrace initialStackTrace,
     required bool Function() isCurrent,
@@ -212,7 +215,7 @@ class RemotePlaybackRetryCoordinator {
     }
 
     try {
-      for (var attempt = 0; attempt < backoffs.length; attempt++) {
+      for (var attempt = 0; attempt < retryBackoffs.length; attempt++) {
         if (!isCurrent()) {
           return;
         }
@@ -225,8 +228,8 @@ class RemotePlaybackRetryCoordinator {
           return;
         }
 
-        onAttempt(attempt + 1, backoffs.length);
-        await delay(backoffs[attempt]);
+        onAttempt(attempt + 1, retryBackoffs.length);
+        await delay(retryBackoffs[attempt]);
         if (!isCurrent()) {
           return;
         }

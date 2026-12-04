@@ -242,6 +242,41 @@ void main() {
     expect(await destination.readAsBytes(), payload);
   });
 
+  test('switches unvalidated header ranges to a complete GET', () async {
+    const payload = [0x49, 0x44, 0x33, 4, 5, 6, 7, 8, 9];
+    final ranges = <String?>[];
+    final server = await _startServer((request) async {
+      final range = request.headers.value(HttpHeaders.rangeHeader);
+      ranges.add(range);
+      if (range != null) {
+        request.response
+          ..statusCode = HttpStatus.partialContent
+          ..contentLength = 4
+          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 0-3/9')
+          ..add([0x49, 0x44, 0x33, 99]);
+      } else {
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..contentLength = payload.length
+          ..add(payload);
+      }
+      await request.response.close();
+    });
+    addTearDown(server.close);
+    final result = await HttpAudioTransfer(maxRetries: 0).download(
+      uri: server.uri,
+      destination: destination,
+      rangePlan: const HttpAudioRangePlan(
+        totalBytes: 9,
+        maximumChunkBytes: 4,
+        transport: HttpAudioRangeTransport.header,
+      ),
+    );
+    expect(ranges, ['bytes=0-3', null]);
+    expect(result.resumed, isFalse);
+    expect(await destination.readAsBytes(), payload);
+  });
+
   test('resumes a .part file with a validated byte range', () async {
     final payload = <int>[0x49, 0x44, 0x33, 10, 11, 12, 13, 14, 15, 16];
     const partialLength = 4;
@@ -848,6 +883,169 @@ void main() {
     expect(result.attempts, 2);
     expect(result.resumed, isTrue);
     expect(await File('${destination.path}.part.if-range').exists(), isFalse);
+  });
+
+  test('retries graceful early EOFs while safely saving new bytes', () async {
+    final payload = <int>[0x49, 0x44, 0x33, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    final ranges = <String?>[];
+    final server = await _startServer((request) async {
+      final range = request.headers.value(HttpHeaders.rangeHeader);
+      ranges.add(range);
+      final start = range == null
+          ? 0
+          : int.parse(range.substring(6, range.length - 1));
+      final end = start + 4;
+      final response = request.response
+        ..statusCode = start == 0 ? HttpStatus.ok : HttpStatus.partialContent
+        ..headers.contentType = ContentType('audio', 'mpeg')
+        ..headers.set(HttpHeaders.etagHeader, '"stable"')
+        ..contentLength = -1;
+      if (start > 0) {
+        response.headers.set(
+          HttpHeaders.contentRangeHeader,
+          'bytes $start-${payload.length - 1}/${payload.length}',
+        );
+      }
+      response.add(payload.sublist(start, end));
+      await response.close();
+    });
+    addTearDown(server.close);
+
+    final result =
+        await HttpAudioTransfer(
+          maxRetries: 1,
+          retryDelay: Duration.zero,
+        ).download(
+          uri: server.uri,
+          destination: destination,
+          expectedContentLength: payload.length,
+        );
+    expect(ranges, [null, 'bytes=4-', 'bytes=8-']);
+    expect(result.attempts, 3);
+    expect(result.resumed, isTrue);
+    expect(await destination.readAsBytes(), payload);
+  });
+
+  test('does not reuse validators for a different resource URL', () async {
+    final payload = <int>[0x49, 0x44, 0x33, 1, 2, 3, 4, 5];
+    final ranges = <String?>[];
+    final server = await _startServer((request) async {
+      ranges.add(request.headers.value(HttpHeaders.rangeHeader));
+      request.response
+        ..statusCode = HttpStatus.ok
+        ..headers.contentType = ContentType('audio', 'mpeg')
+        ..headers.set(HttpHeaders.etagHeader, '"reused"')
+        ..contentLength = -1
+        ..add(request.uri.query == 'old=1' ? [0x49, 0x44, 0x33, 9] : payload);
+      await request.response.close();
+    });
+    addTearDown(server.close);
+    await expectLater(
+      HttpAudioTransfer(maxRetries: 0).download(
+        uri: server.uri.replace(query: 'old=1'),
+        destination: destination,
+        expectedContentLength: payload.length,
+      ),
+      throwsA(
+        isA<HttpAudioTransferException>().having(
+          (error) => error.kind,
+          'kind',
+          HttpAudioTransferFailureKind.incomplete,
+        ),
+      ),
+    );
+    expect(await destination.exists(), isFalse);
+    expect(await HttpAudioTransfer.partialFileFor(destination).length(), 4);
+    final result = await HttpAudioTransfer(maxRetries: 0).download(
+      uri: server.uri.replace(query: 'new=1'),
+      destination: destination,
+      expectedContentLength: payload.length,
+    );
+    expect(ranges, [null, null]);
+    expect(result.resumed, isFalse);
+    expect(await destination.readAsBytes(), payload);
+  });
+
+  test('honors Retry-After without exceeding the total deadline', () async {
+    var requests = 0;
+    final server = await _startServer((request) async {
+      requests++;
+      request.response
+        ..statusCode = HttpStatus.serviceUnavailable
+        ..headers.set(HttpHeaders.retryAfterHeader, '60');
+      await request.response.close();
+    });
+    addTearDown(server.close);
+    await expectLater(
+      HttpAudioTransfer(
+        totalTimeout: const Duration(milliseconds: 500),
+        retryDelay: Duration.zero,
+        maxRetries: 1,
+      ).download(uri: server.uri, destination: destination),
+      throwsA(
+        isA<HttpAudioTransferException>().having(
+          (error) => error.kind,
+          'kind',
+          HttpAudioTransferFailureKind.totalTimeout,
+        ),
+      ),
+    );
+    expect(requests, 1);
+    expect(await destination.exists(), isFalse);
+  });
+
+  test('restarts when a stable URL redirects to a different entity', () async {
+    final payload = <int>[0x49, 0x44, 0x33, 1, 2, 3, 4, 5];
+    var useNewEntity = false;
+    final ranges = <String?>[];
+    final server = await _startServer((request) async {
+      if (request.uri.path == '/audio') {
+        await request.response.redirect(
+          Uri.parse(useNewEntity ? '/new-audio' : '/old-audio'),
+          status: HttpStatus.temporaryRedirect,
+        );
+        return;
+      }
+      final range = request.headers.value(HttpHeaders.rangeHeader);
+      ranges.add(range);
+      final response = request.response
+        ..headers.set(HttpHeaders.etagHeader, '"same-etag"')
+        ..headers.contentType = ContentType('audio', 'mpeg')
+        ..contentLength = -1;
+      if (request.uri.path == '/old-audio') {
+        response.add([0x49, 0x44, 0x33, 9]);
+      } else if (range != null) {
+        response
+          ..statusCode = HttpStatus.partialContent
+          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 4-7/8')
+          ..add(payload.sublist(4));
+      } else {
+        response.add(payload);
+      }
+      await response.close();
+    });
+    addTearDown(server.close);
+    await expectLater(
+      HttpAudioTransfer(maxRetries: 0).download(
+        uri: server.uri,
+        destination: destination,
+        expectedContentLength: payload.length,
+      ),
+      throwsA(isA<HttpAudioTransferException>()),
+    );
+    useNewEntity = true;
+    final result =
+        await HttpAudioTransfer(
+          maxRetries: 1,
+          retryDelay: Duration.zero,
+        ).download(
+          uri: server.uri,
+          destination: destination,
+          expectedContentLength: payload.length,
+        );
+    expect(ranges, [null, 'bytes=4-', null]);
+    expect(result.resumed, isFalse);
+    expect(await destination.readAsBytes(), payload);
   });
 
   test('persists If-Range metadata across transfer instances', () async {

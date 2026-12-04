@@ -117,7 +117,7 @@ class RemotePlaybackCache {
   static const _publicationLockFileName = '.publish.lock';
   static const _publicationLockRetryDelay = Duration(milliseconds: 25);
   static const _publicationLockTimeout = Duration(seconds: 2);
-  static const _downloadIdleTimeout = Duration(seconds: 20);
+  static const _downloadIdleTimeout = Duration(seconds: 45);
   static const _downloadTotalTimeout = Duration(minutes: 30);
   static const _userAgent =
       'BStreamMusic/${AppConstants.appVersion} AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36';
@@ -396,14 +396,14 @@ class RemotePlaybackCache {
     }
 
     final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
+      ..connectionTimeout = const Duration(seconds: 25);
     job.client = client;
     try {
       if (job.cancelled) {
         return null;
       }
 
-      final request = await client.getUrl(uri);
+      final request = await client.getUrl(uri).timeout(_downloadIdleTimeout);
       request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
       request.headers.set(HttpHeaders.acceptHeader, '*/*');
       final headers = track.httpHeaders;
@@ -412,7 +412,7 @@ class RemotePlaybackCache {
         request.headers.set(entry.key, entry.value);
       }
 
-      final response = await request.close();
+      final response = await request.close().timeout(_downloadIdleTimeout);
       if (job.cancelled) {
         await _deleteIfExists(tempFile);
         return null;

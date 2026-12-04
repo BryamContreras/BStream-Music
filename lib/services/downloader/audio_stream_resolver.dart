@@ -1,5 +1,6 @@
 import '../../core/errors/app_exception.dart';
 import '../../features/music/domain/entities/track_info.dart';
+import '../audio_sources/audio_format_details.dart';
 
 /// Produces the useful resolver/player message without transport wrappers.
 String readableAudioStreamError(Object error) {
@@ -62,7 +63,7 @@ enum AudioStreamSource {
   /// A verified higher-quality rendition of the same catalog recording.
   jioSaavn,
 
-  /// CD-quality FLAC resolved by a user-installed HTTP audio source.
+  /// Verified lossless FLAC resolved by a user-installed HTTP audio source.
   audioExtension;
 
   static bool isOptionalName(String? name) =>
@@ -107,6 +108,7 @@ class AudioStreamResolution {
     this.sampleRate,
     this.channels,
     this.bitDepth,
+    this.contentLength,
     this.rangedContentLength,
     this.clientProfileKey,
     this.expiresAt,
@@ -148,6 +150,9 @@ class AudioStreamResolution {
   /// Source precision in bits, when verified for a lossless format.
   final int? bitDepth;
 
+  /// Complete byte length when verified, even for a non-seekable origin.
+  final int? contentLength;
+
   /// Complete byte length, when the origin confirms support for byte ranges.
   final int? rangedContentLength;
 
@@ -165,11 +170,17 @@ class AudioStreamResolution {
 
   bool improvesOn(int? currentBitrate) =>
       source == AudioStreamSource.audioExtension
-      ? codec == 'flac' &&
-            bitDepth == 16 &&
-            sampleRate == 44100 &&
-            channels == 2
+      ? isVerifiedLosslessExtension
       : (bitrate ?? 0) > (currentBitrate ?? 0);
+
+  bool get isVerifiedLosslessExtension =>
+      source == AudioStreamSource.audioExtension &&
+      AudioFormatDetails(
+        codec: codec,
+        bitDepth: bitDepth,
+        sampleRate: sampleRate,
+        channels: channels,
+      ).isSupportedExternalFlac;
 
   AudioStreamResolution withSource(AudioStreamSource newSource) {
     return AudioStreamResolution(
@@ -185,6 +196,7 @@ class AudioStreamResolution {
       sampleRate: sampleRate,
       channels: channels,
       bitDepth: bitDepth,
+      contentLength: contentLength,
       rangedContentLength: rangedContentLength,
       clientProfileKey: clientProfileKey,
       expiresAt: expiresAt,

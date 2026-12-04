@@ -593,6 +593,16 @@ void main() {
       await tester.pump();
       final tier = find.byKey(const ValueKey('player-audio-quality-tier'));
       expect(tester.widget<Text>(tier).data, 'Calidad estándar');
+      final titleColor = tester
+          .widget<MarqueeText>(find.byKey(const ValueKey('player-track-title')))
+          .style
+          ?.color;
+      expect(titleColor, isNotNull);
+      expect(tester.widget<Text>(tier).style?.color, titleColor);
+      final pulse = find.byKey(
+        const ValueKey('player-audio-quality-upgrade-pulse'),
+      );
+      expect(pulse, findsNothing);
       final provider = find.byKey(
         const ValueKey('player-audio-quality-source'),
       );
@@ -601,6 +611,7 @@ void main() {
         expect(provider, findsNothing);
       } else {
         expect(tester.widget<Text>(provider).data, '\u00b7 YouTube Music');
+        expect(tester.widget<Text>(provider).style?.color, titleColor);
       }
       final capsule = find.byKey(
         const ValueKey('player-audio-quality-capsule'),
@@ -685,6 +696,8 @@ void main() {
       player.emit(active.copyWith(position: const Duration(seconds: 1)));
       await tester.pump();
       expect(tester.widget<Text>(tier).data, 'Alta calidad');
+      expect(tester.widget<Text>(tier).style?.color, titleColor);
+      expect(pulse, findsNothing);
       if (provider.evaluate().isNotEmpty) {
         expect(tester.widget<Text>(provider).data, '\u00b7 JioSaavn');
       }
@@ -704,6 +717,31 @@ void main() {
       await tester.pump();
       expect(improving, findsOneWidget);
       expect(tester.widget<Text>(improving).data, 'Mejorando calidad…');
+      expect(tester.widget<Text>(improving).style?.color, titleColor);
+      expect(pulse, findsOneWidget);
+      expect(find.descendant(of: pulse, matching: improving), findsOneWidget);
+      expect(find.descendant(of: pulse, matching: headphones), findsNothing);
+      double opacity() => tester.widget<FadeTransition>(pulse).opacity.value;
+      expect(opacity(), closeTo(1, .001));
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(opacity(), closeTo(.76, .02));
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(opacity(), closeTo(1, .02));
+
+      if (style == PlayerStyle.bstreamMusic) {
+        await tester.pump(const Duration(milliseconds: 750));
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+        expect(opacity(), 1);
+        await tester.pump(const Duration(seconds: 3));
+        expect(opacity(), 1);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1500));
+        expect(opacity(), lessThan(.9));
+      }
 
       await container
           .read(settingsControllerProvider.notifier)
@@ -714,6 +752,7 @@ void main() {
       player.emit(active.copyWith(queueEntryId: 'next-entry'));
       await tester.pump();
       expect(improving, findsNothing);
+      expect(pulse, findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
@@ -804,6 +843,11 @@ void main() {
           expect(
             find.byKey(const ValueKey('player-audio-quality-upgrading')),
             findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('player-audio-quality-upgrade-pulse')),
+            findsNothing,
+            reason: 'Reduced motion keeps the upgrade message static',
           );
           expect(
             tester.getRect(capsule).width,
@@ -1101,6 +1145,15 @@ void main() {
           final overlay = find.byKey(
             const ValueKey('player-audio-quality-overlay'),
           );
+          final titleColor = tester
+              .widget<MarqueeText>(
+                find.byKey(const ValueKey('player-track-title')),
+              )
+              .style
+              ?.color;
+          final tier = find.byKey(const ValueKey('player-audio-quality-tier'));
+          expect(titleColor, isNotNull);
+          expect(tester.widget<Text>(tier).style?.color, titleColor);
           final textStyle = tester.widget<Text>(quality).style!;
           expect(
             textStyle.color,
@@ -1511,6 +1564,20 @@ void main() {
               hiRes ? 'Alta calidad - Hi-Res' : 'Alta calidad - Lossless',
             ),
             findsOneWidget,
+          );
+          expect(
+            tester
+                .widget<Text>(
+                  find.byKey(const ValueKey('player-audio-quality-tier')),
+                )
+                .style
+                ?.color,
+            tester
+                .widget<MarqueeText>(
+                  find.byKey(const ValueKey('player-track-title')),
+                )
+                .style
+                ?.color,
           );
           expect(
             find.byIcon(hiRes ? Icons.graphic_eq_rounded : Icons.album_rounded),

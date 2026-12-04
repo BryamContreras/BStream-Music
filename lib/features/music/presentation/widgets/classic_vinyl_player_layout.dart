@@ -632,6 +632,7 @@ class _ClassicVinylControls extends ConsumerWidget {
       key: const ValueKey('classic-vinyl-player-timeline'),
       child: _AppleMusicTimeline(
         strings: strings,
+        quality: const _PlaybackTimelineQuality(),
         compact: compact,
         trackHeight: 6,
         sliderHeight: tight ? 16 : 18,

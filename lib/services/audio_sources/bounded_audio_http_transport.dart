@@ -30,10 +30,10 @@ abstract interface class BoundedAudioHttpTransport {
 class IoBoundedAudioHttpTransport implements BoundedAudioHttpTransport {
   IoBoundedAudioHttpTransport({
     HttpClient? client,
-    this.requestTimeout = const Duration(seconds: 6),
+    this.requestTimeout = const Duration(seconds: 10),
   }) : _client = client ?? HttpClient() {
     _client
-      ..connectionTimeout = const Duration(seconds: 4)
+      ..connectionTimeout = const Duration(seconds: 8)
       ..autoUncompress = false;
   }
 

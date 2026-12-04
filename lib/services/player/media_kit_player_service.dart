@@ -501,7 +501,7 @@ class MediaKitPlayerService
   MediaKitPlayerService({
     MediaKitPlayerBackend? backend,
     MediaKitPlayerBackendFactory? backendFactory,
-    Duration operationTimeout = const Duration(seconds: 45),
+    Duration operationTimeout = const Duration(seconds: 60),
     MediaKitOperationDeadline? operationDeadline,
   }) : assert(operationTimeout > Duration.zero),
        _operationTimeout = operationTimeout,

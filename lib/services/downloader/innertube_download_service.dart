@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -38,6 +39,7 @@ final class InnerTubeDownloadService
     this.maxStreamRefreshes = 2,
     this.disposePlaybackService = false,
     this.audioUpgrade,
+    this.refreshAudioUpgrade,
   }) : _transfer = transfer ?? HttpAudioTransfer() {
     if (maxStreamRefreshes < 0) {
       throw ArgumentError.value(
@@ -59,6 +61,7 @@ final class InnerTubeDownloadService
   final int maxStreamRefreshes;
   final bool disposePlaybackService;
   final DownloadAudioUpgrade? audioUpgrade;
+  final DownloadAudioUpgrade? refreshAudioUpgrade;
   final StreamController<DownloadProgress> _progress =
       StreamController<DownloadProgress>.broadcast(sync: true);
   final Set<String> _cancelledTaskIds = <String>{};
@@ -197,22 +200,23 @@ final class InnerTubeDownloadService
         excludedProfileKeys: excludedProfileKeys,
       );
       _ensureTaskActive(taskId);
+      final baseline = AudioStreamResolution(
+        source: AudioStreamSource.innerTube,
+        streamUrl: resolved.uri.toString(),
+        streamExtension: resolved.extension,
+        streamMimeType: resolved.format.mimeType,
+        codec: resolved.codec,
+        bitrate: resolved.format.isAudioOnly
+            ? resolved.format.effectiveBitrate
+            : null,
+        httpHeaders: resolved.headers,
+      );
       AudioStreamResolution? upgrade;
       try {
         upgrade = await audioUpgrade?.call(
           url,
           options.track ?? metadata,
-          AudioStreamResolution(
-            source: AudioStreamSource.innerTube,
-            streamUrl: resolved.uri.toString(),
-            streamExtension: resolved.extension,
-            streamMimeType: resolved.format.mimeType,
-            codec: resolved.codec,
-            bitrate: resolved.format.isAudioOnly
-                ? resolved.format.effectiveBitrate
-                : null,
-            httpHeaders: resolved.headers,
-          ),
+          baseline,
           () => !_disposed && !_isTaskCancelled(taskId),
         );
       } on Object {
@@ -237,6 +241,7 @@ final class InnerTubeDownloadService
             options,
             taskId,
             upgrade,
+            baseline: baseline,
             metadata: options.track ?? metadata,
             destinationPaths: destinationPaths,
           );
@@ -416,6 +421,7 @@ final class InnerTubeDownloadService
     DownloadOptions options,
     String taskId,
     AudioStreamResolution source, {
+    required AudioStreamResolution baseline,
     required TrackInfo? metadata,
     required Set<String> destinationPaths,
   }) async {
@@ -433,7 +439,8 @@ final class InnerTubeDownloadService
         ? RegExp(r'^[a-f0-9]{12}').stringMatch(source.formatId ?? '')
         : null;
     final variant = extension
-        ? (extensionId == null ? 'cd' : 'cd-$extensionId')
+        ? 'flac-${source.bitDepth}-${source.sampleRate}'
+              '${extensionId == null ? '' : '-$extensionId'}'
         : 'jiosaavn-${(source.bitrate! / 1000).round()}';
     final providerName = extension ? 'FLAC' : 'JioSaavn';
     final destination = await _availableDestination(
@@ -442,23 +449,19 @@ final class InnerTubeDownloadService
       extension ? 'flac' : source.streamExtension ?? 'm4a',
     );
     destinationPaths.add(destination.path);
-    final contentLength = source.rangedContentLength;
-    final rangePlan =
-        extension &&
-            contentLength != null &&
-            contentLength > _maximumLosslessChunkBytes
-        ? HttpAudioRangePlan(
-            totalBytes: contentLength,
-            maximumChunkBytes: _maximumLosslessChunkBytes,
-            transport: HttpAudioRangeTransport.header,
-          )
-        : null;
+    var currentSource = source;
+    int? getExpectedLength() =>
+        source.contentLength ??
+        source.rangedContentLength ??
+        currentSource.contentLength ??
+        currentSource.rangedContentLength;
     Future<HttpAudioTransferResult> transfer(HttpAudioRangePlan? plan) =>
         _transfer.download(
-          uri: Uri.parse(source.streamUrl),
+          uri: Uri.parse(currentSource.streamUrl),
           destination: destination,
-          headers: source.httpHeaders ?? const {},
+          headers: currentSource.httpHeaders ?? const {},
           rangePlan: plan,
+          expectedContentLength: getExpectedLength(),
           isCancelled: () => _disposed || _isTaskCancelled(taskId),
           cancellationEvents: _cancellationFor(taskId),
           onProgress: (progress) {
@@ -469,28 +472,81 @@ final class InnerTubeDownloadService
                 url: url,
                 status: DownloadProgressStatus.running,
                 progress: progress.fraction,
-                message: providerName,
+                message: progress.attempt > 1
+                    ? 'Continuando $providerName'
+                    : providerName,
               ),
             );
           },
         );
 
+    Future<HttpAudioTransferResult> transferSource() async {
+      final contentLength = currentSource.rangedContentLength;
+      final rangePlan =
+          extension &&
+              contentLength != null &&
+              contentLength > _maximumLosslessChunkBytes
+          ? HttpAudioRangePlan(
+              totalBytes: contentLength,
+              maximumChunkBytes: _maximumLosslessChunkBytes,
+              transport: HttpAudioRangeTransport.header,
+            )
+          : null;
+      try {
+        return await transfer(rangePlan);
+      } on HttpAudioTransferException catch (error) {
+        if (rangePlan == null ||
+            (error.kind != HttpAudioTransferFailureKind.invalidRange &&
+                error.statusCode != HttpStatus.requestedRangeNotSatisfiable)) {
+          rethrow;
+        }
+        _ensureTaskActive(taskId);
+        // Some CDNs reject bounded blocks but accept an ordinary or
+        // open-ended GET. Existing bytes still require validation.
+        return transfer(null);
+      }
+    }
+
     HttpAudioTransferResult result;
     try {
-      result = await transfer(rangePlan);
+      result = await transferSource();
     } on HttpAudioTransferException catch (error) {
-      if (rangePlan == null ||
-          (error.kind != HttpAudioTransferFailureKind.invalidRange &&
-              error.statusCode != HttpStatus.requestedRangeNotSatisfiable)) {
-        rethrow;
+      _ensureTaskActive(taskId);
+      if (!_canRefreshExternalSource(error)) rethrow;
+      AudioStreamResolution? refreshed;
+      try {
+        refreshed = await refreshAudioUpgrade?.call(
+          url,
+          metadata,
+          baseline,
+          () => !_disposed && !_isTaskCancelled(taskId),
+        );
+      } on Object {
+        // Keep the original transport error and resumable partial.
       }
       _ensureTaskActive(taskId);
-      // Some CDNs reject a fixed range while allowing a regular GET or an
-      // open-ended resume. Let the same transfer validate the existing part.
-      result = await transfer(null);
+      if (refreshed == null || !_isSameExternalRecording(source, refreshed)) {
+        rethrow;
+      }
+      currentSource = refreshed;
+      developer.log(
+        'Refreshing interrupted external audio transfer',
+        name: 'InnerTubeDownloadService',
+      );
+      _emit(
+        DownloadProgress(
+          taskId: taskId,
+          url: url,
+          status: DownloadProgressStatus.running,
+          progress: null,
+          message: 'Reconectando $providerName',
+        ),
+      );
+      result = await transferSource();
     }
     _ensureTaskActive(taskId);
     if (extension) {
+      final contentLength = getExpectedLength();
       // A CDN can respond differently to a prefix probe and a full GET.
       // Verify the saved file before publishing the download as lossless.
       final file = await result.file.open();
@@ -512,7 +568,7 @@ final class InnerTubeDownloadService
           info.channels != source.channels) {
         await _deleteFileBestEffort(result.file.path);
         throw const HttpAudioTransferException(
-          'The downloaded audio did not match the verified CD FLAC.',
+          'The downloaded audio did not match the verified FLAC.',
           kind: HttpAudioTransferFailureKind.invalidContent,
         );
       }
@@ -539,6 +595,45 @@ final class InnerTubeDownloadService
         bitDepth: source.bitDepth,
       ),
     );
+  }
+
+  bool _canRefreshExternalSource(HttpAudioTransferException error) =>
+      error.shouldRefreshUrl ||
+      error.statusCode == HttpStatus.notFound ||
+      error.statusCode == HttpStatus.requestTimeout ||
+      (error.statusCode ?? 0) >= 500 ||
+      const {
+        HttpAudioTransferFailureKind.network,
+        HttpAudioTransferFailureKind.connectionTimeout,
+        HttpAudioTransferFailureKind.idleTimeout,
+        HttpAudioTransferFailureKind.incomplete,
+        HttpAudioTransferFailureKind.invalidRange,
+      }.contains(error.kind);
+
+  bool _isSameExternalRecording(
+    AudioStreamResolution original,
+    AudioStreamResolution refreshed,
+  ) {
+    final uri = Uri.tryParse(refreshed.streamUrl);
+    final originalLength =
+        original.contentLength ?? original.rangedContentLength;
+    final refreshedLength =
+        refreshed.contentLength ?? refreshed.rangedContentLength;
+    return uri != null &&
+        const {'http', 'https'}.contains(uri.scheme) &&
+        uri.host.isNotEmpty &&
+        original.source == refreshed.source &&
+        original.formatId != null &&
+        original.formatId == refreshed.formatId &&
+        original.codec == refreshed.codec &&
+        original.streamExtension == refreshed.streamExtension &&
+        original.bitrate == refreshed.bitrate &&
+        original.sampleRate == refreshed.sampleRate &&
+        original.channels == refreshed.channels &&
+        original.bitDepth == refreshed.bitDepth &&
+        (originalLength == null ||
+            refreshedLength == null ||
+            originalLength == refreshedLength);
   }
 
   bool _isExplicitTaskCancellation(String taskId, Object error) {

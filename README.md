@@ -8,7 +8,7 @@
 
 BStream Music is a cross-platform music player and library manager built with Flutter. It lets you search for music, play and download tracks, organize a local library, and manage playlists on Android, iOS, Windows, Linux, and macOS.
 
-Current version: **1.3.1+134**.
+Current version: **1.3.1+135**.
 
 > The repository does not store media content. YouTube search, playback, and
 > downloads use BStream's self-contained Dart InnerTube pipeline. Supported
@@ -79,9 +79,10 @@ Current version: **1.3.1+134**.
   manifest URL. Data saving opens dedicated pages for each quality choice.
   Desktop has one streaming profile. On mobile, Wi-Fi defaults to High and
   cellular to Standard. Each profile can choose YTMusic, an add-on, or
-  JioSaavn. With a chosen add-on, BStream looks for CD
-  FLAC there first, then tries the other enabled add-ons in order and finally
-  JioSaavn if enabled. With JioSaavn selected, it is the only upgrade source.
+  JioSaavn. With a chosen add-on, BStream checks its highest verified stereo
+  FLAC quality (16 or 24 bits) first. Automatic selection compares eligible
+  add-ons by verified sample precision and sample rate, with JioSaavn as an
+  optional fallback. With JioSaavn selected, it is the only upgrade source.
   Downloads consider only sources that permit saving tracks. The quality
   capsule reflects the active source.
 - High-quality artwork uses one proportional crop policy from search through
@@ -351,7 +352,8 @@ and event-driven, without internet polling.
 
 Audio add-ons use the [BitChord HTTP contract](https://bitchord.kushagrasingh.in/docs)
 with HTTPS manifest, search, and stream endpoints. BStream checks the FLAC
-header and duration before accepting stereo 16-bit / 44.1 kHz audio. The
+header and duration before accepting stereo 16-bit or 24-bit FLAC from
+44.1 to 192 kHz. The
 upgrade accepts a runtime difference of up to three seconds during recording
 matching and decoded playback. HTTP add-ons with missing catalog durations
 can supply a measurable FLAC stream. BStream also accepts the
