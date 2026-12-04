@@ -28,6 +28,20 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+134 — 2026-12-04
+
+### Added
+
+- Store annual listening history, including qualified plays, listening time,
+  manual skips, track and artist metadata, album, source and release year when
+  available, with no statistics screen and no retention cap on the annual
+  history.
+
+### Changed
+
+- Raise the animated lyrics gradient to 30 FPS.
+- Use Android versionCode 4134 for in-place updates.
+
 ## 1.3.1+133 ? 2026-12-04
 
 ### Changed
