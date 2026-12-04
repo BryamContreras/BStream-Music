@@ -134,4 +134,43 @@ void main() {
     expect(liveOverlayHtml, contains('Promise.allSettled'));
     expect(liveOverlayHtml, contains('reducedMotion.matches'));
   });
+
+  test(
+    'LIVE overlay defaults to Traditional Chinese with modular builders',
+    () {
+      expect(liveOverlayHtml, contains('<html lang="zh-TW">'));
+      expect(liveOverlayHtml, contains("resolving: '搜尋中'"));
+      expect(liveOverlayHtml, contains("downloading: '載入中'"));
+      expect(liveOverlayHtml, contains("untitled: '無標題'"));
+      expect(liveOverlayHtml, contains("resolving: '搜索中'"));
+
+      final customHtml = buildLiveOverlayHtml(
+        config: const LiveOverlayDocumentConfig(
+          title: 'Custom LIVE Banner',
+          defaultLocale: 'en',
+          theme: LiveOverlayThemeTokens(
+            accentColor: '#ff3366',
+            cardBackgroundOpacity: '.75',
+          ),
+          effects: LiveOverlayCssEffects(
+            waveBackdropBlurPx: 32,
+            customCss: '    .track { backdrop-filter: blur(12px); }',
+          ),
+          layout: LiveOverlayBannerLayout(
+            cardBorderRadiusPx: 18,
+            maxVisibleItems: 3,
+          ),
+        ),
+      );
+
+      expect(customHtml, contains('<html lang="en">'));
+      expect(customHtml, contains('<title>Custom LIVE Banner</title>'));
+      expect(customHtml, contains('--accent: #ff3366;'));
+      expect(customHtml, contains('--card-background-opacity: .75;'));
+      expect(customHtml, contains('blur(32px)'));
+      expect(customHtml, contains('border-radius: 18px;'));
+      expect(customHtml, contains('items.slice(0, 3)'));
+      expect(customHtml, contains('backdrop-filter: blur(12px);'));
+    },
+  );
 }

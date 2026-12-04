@@ -209,7 +209,7 @@ class BStreamMusicApp extends ConsumerWidget {
       settingsControllerProvider.select((settings) {
         final value = settings.value;
         return (
-          language: value?.language ?? AppLanguage.english,
+          language: value?.language ?? defaultAppLanguage,
           accent: value?.accent ?? AppAccent.white,
           surfaceBackgroundMode:
               value?.surfaceBackgroundMode ?? SurfaceBackgroundMode.accent,
@@ -230,16 +230,35 @@ class BStreamMusicApp extends ConsumerWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: AppConstants.appName,
-      locale: Locale(language.code),
+      locale: Locale.fromSubtags(
+        languageCode: language.languageCode,
+        scriptCode: language.scriptCode,
+        countryCode: language.countryCode,
+      ),
       supportedLocales: const [
-        Locale('es'),
         Locale('en'),
+        Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hant',
+          countryCode: 'TW',
+        ),
+        Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hant',
+          countryCode: 'HK',
+        ),
+        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+        Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hans',
+          countryCode: 'CN',
+        ),
+        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+        Locale('zh'),
+        Locale('es'),
         Locale('pt'),
         Locale('fr'),
         Locale('ko'),
-        Locale('zh'),
-        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant', countryCode: 'TW'),
-        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant', countryCode: 'HK'),
         Locale('ja'),
       ],
       localizationsDelegates: const [

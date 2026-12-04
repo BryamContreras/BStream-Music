@@ -168,5 +168,10 @@ void main() {
         reason: '$legacyDirectory must not remain as an empty placeholder',
       );
     }
+
+    expect(workflow, contains('Publish GitHub Release'));
+    expect(workflow, contains('SHA256SUMS.txt'));
+    expect(workflow, contains('gh release create'));
+    expect(File('tool/release_flow.sh').existsSync(), isTrue);
   });
 }

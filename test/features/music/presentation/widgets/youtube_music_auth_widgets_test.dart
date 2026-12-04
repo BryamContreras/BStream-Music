@@ -164,7 +164,7 @@ void main() {
       find.byKey(const Key('youtube-music-logout-confirmation')),
       findsOneWidget,
     );
-    expect(find.textContaining('biblioteca local'), findsOneWidget);
+    expect(find.textContaining('本機音樂庫'), findsOneWidget);
     expect(loggedOut, isFalse);
 
     await tester.tap(find.byKey(const Key('youtube-music-logout-confirm')));

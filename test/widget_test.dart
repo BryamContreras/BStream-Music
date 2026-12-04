@@ -106,6 +106,32 @@ void main() {
     expect(find.text('Reproductor'), findsNothing);
   });
 
+  testWidgets(
+    'defaults to Traditional Chinese shell when no language is persisted',
+    (tester) async {
+      await tester.pumpWidget(_testApp(useDefaultLanguage: true));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+      expect(
+        app.locale,
+        const Locale.fromSubtags(
+          languageCode: 'zh',
+          scriptCode: 'Hant',
+          countryCode: 'TW',
+        ),
+      );
+      expect(
+        find.text(const AppStrings(AppLanguage.traditionalChinese).home),
+        findsWidgets,
+      );
+      expect(
+        find.text(const AppStrings(AppLanguage.traditionalChinese).library),
+        findsWidgets,
+      );
+    },
+  );
+
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
     testWidgets(
       '$platform player covers the status bar and restores browsing safely',
@@ -8415,8 +8441,9 @@ void main() {
     await tester.tap(find.byIcon(Icons.more_vert_rounded));
     await tester.pumpAndSettle();
 
-    expect(find.text('Descargar'), findsOneWidget);
-    expect(find.text('Añadir a playlist'), findsOneWidget);
+    const defaultStrings = AppStrings(defaultAppLanguage);
+    expect(find.text(defaultStrings.download), findsOneWidget);
+    expect(find.text(defaultStrings.addToPlaylist), findsOneWidget);
   });
 
   testWidgets('library lazily builds large playlist collections', (
@@ -10852,6 +10879,7 @@ Widget _testApp({
   Stream<ExternalAudioRequest>? externalAudioRequests,
   Stream<AndroidAppActivationEvent>? androidAppActivations,
   Widget? testHome,
+  bool useDefaultLanguage = false,
 }) {
   final resolvedLibraryRepository =
       libraryRepository ?? _FakeLibraryRepository();
@@ -10861,6 +10889,15 @@ Widget _testApp({
       : null;
   return ProviderScope(
     overrides: [
+      if (!useDefaultLanguage)
+        appStringsProvider.overrideWith((ref) {
+          final language = ref.watch(
+            settingsControllerProvider.select(
+              (settings) => settings.value?.language ?? AppLanguage.spanish,
+            ),
+          );
+          return AppStrings(language);
+        }),
       searchBrowseCatalogProvider.overrideWithValue(
         AsyncData(
           SearchBrowseCatalog(

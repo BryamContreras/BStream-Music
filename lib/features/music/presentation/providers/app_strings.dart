@@ -13,36 +13,73 @@ import 'player_font.dart';
 import 'app_strings_translation_catalog.dart';
 import '../../../../services/player/player_equalizer.dart';
 
+/// Default application language for new sessions and unrecognized locale codes.
+const AppLanguage defaultAppLanguage = AppLanguage.traditionalChinese;
+
+/// Supported UI languages ordered by priority:
+/// English -> Traditional Chinese -> Simplified Chinese -> remaining locales.
 enum AppLanguage {
   english,
+  traditionalChinese,
+  chinese,
   spanish,
   portuguese,
   french,
   korean,
-  chinese,
-  traditionalChinese,
   japanese;
 
   String get label => switch (this) {
-    AppLanguage.spanish => 'Español',
     AppLanguage.english => 'English',
+    AppLanguage.traditionalChinese => '繁體中文',
+    AppLanguage.chinese => '简体中文',
+    AppLanguage.spanish => 'Español',
     AppLanguage.portuguese => 'Português',
     AppLanguage.french => 'Français',
     AppLanguage.korean => '한국어',
-    AppLanguage.chinese => '简体中文',
-    AppLanguage.traditionalChinese => '繁體中文',
     AppLanguage.japanese => '日本語',
   };
 
   String get code => switch (this) {
-    AppLanguage.spanish => 'es',
     AppLanguage.english => 'en',
+    AppLanguage.traditionalChinese => 'zh_TW',
+    AppLanguage.chinese => 'zh',
+    AppLanguage.spanish => 'es',
     AppLanguage.portuguese => 'pt',
     AppLanguage.french => 'fr',
     AppLanguage.korean => 'ko',
-    AppLanguage.chinese => 'zh',
-    AppLanguage.traditionalChinese => 'zh_TW',
     AppLanguage.japanese => 'ja',
+  };
+
+  /// ISO 639-1 primary language subtag for Flutter [Locale.fromSubtags].
+  String get languageCode => switch (this) {
+    AppLanguage.english => 'en',
+    AppLanguage.traditionalChinese || AppLanguage.chinese => 'zh',
+    AppLanguage.spanish => 'es',
+    AppLanguage.portuguese => 'pt',
+    AppLanguage.french => 'fr',
+    AppLanguage.korean => 'ko',
+    AppLanguage.japanese => 'ja',
+  };
+
+  /// Optional ISO 15924 script subtag for Flutter [Locale.fromSubtags].
+  String? get scriptCode => switch (this) {
+    AppLanguage.traditionalChinese => 'Hant',
+    AppLanguage.chinese => 'Hans',
+    _ => null,
+  };
+
+  /// Optional ISO 3166-1 region subtag for Flutter [Locale.fromSubtags].
+  String? get countryCode => switch (this) {
+    AppLanguage.traditionalChinese => 'TW',
+    AppLanguage.chinese => 'CN',
+    _ => null,
+  };
+
+  /// BCP-47 language tag for web APIs, HTML `lang`, and translation services.
+  String get bcp47Tag => switch (this) {
+    AppLanguage.traditionalChinese => 'zh-TW',
+    AppLanguage.chinese => 'zh-CN',
+    _ => code,
   };
 
   static AppLanguage fromCode(String? code) => AppLanguageLabel.fromCode(code);
@@ -58,16 +95,35 @@ String systemFontNameForPlatform(AppPlatformType platform) =>
 
 extension AppLanguageLabel on AppLanguage {
   static AppLanguage fromCode(String? code) {
-    return switch (code) {
+    final normalized = code?.trim().toLowerCase().replaceAll('_', '-');
+    if (normalized == null || normalized.isEmpty) {
+      return defaultAppLanguage;
+    }
+    if (normalized == 'en' || normalized.startsWith('en-')) {
+      return AppLanguage.english;
+    }
+    if (normalized == 'zh-tw' ||
+        normalized == 'zh-hk' ||
+        normalized == 'zh-mo' ||
+        normalized == 'zh-hant' ||
+        normalized.startsWith('zh-hant-')) {
+      return AppLanguage.traditionalChinese;
+    }
+    if (normalized == 'zh' ||
+        normalized == 'zh-cn' ||
+        normalized == 'zh-sg' ||
+        normalized == 'zh-hans' ||
+        normalized.startsWith('zh-hans-')) {
+      return AppLanguage.chinese;
+    }
+    final primary = normalized.split('-').first;
+    return switch (primary) {
       'es' => AppLanguage.spanish,
-      'en' => AppLanguage.english,
       'pt' => AppLanguage.portuguese,
       'fr' => AppLanguage.french,
       'ko' => AppLanguage.korean,
-      'zh' => AppLanguage.chinese,
-      'zh_TW' || 'zh_HK' || 'zh-Hant' => AppLanguage.traditionalChinese,
       'ja' => AppLanguage.japanese,
-      _ => AppLanguage.english,
+      _ => defaultAppLanguage,
     };
   }
 }

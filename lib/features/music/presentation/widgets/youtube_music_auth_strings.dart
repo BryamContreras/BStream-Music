@@ -9,8 +9,6 @@ AppStrings resolveYouTubeMusicAppStrings(
   AppStrings? explicit,
 ) {
   if (explicit != null) return explicit;
-  final languageCode = Localizations.maybeLocaleOf(context)?.languageCode;
-  return AppStrings(
-    languageCode == 'en' ? AppLanguage.english : AppLanguage.spanish,
-  );
+  final locale = Localizations.maybeLocaleOf(context);
+  return AppStrings(AppLanguageLabel.fromCode(locale?.toLanguageTag()));
 }

@@ -25,7 +25,7 @@ class YouTubeMusicAccountDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = strings ?? const AppStrings(AppLanguage.spanish);
+    final text = strings ?? const AppStrings(defaultAppLanguage);
     final secondary = profile.email ?? profile.handle;
     return AppAlertDialog(
       key: const Key('youtube-music-account-dialog'),
@@ -109,7 +109,7 @@ class YouTubeMusicAccountDialog extends StatelessWidget {
   }
 
   Future<void> _confirmLogout(BuildContext context) async {
-    final text = strings ?? const AppStrings(AppLanguage.spanish);
+    final text = strings ?? const AppStrings(defaultAppLanguage);
     final confirmed = await showAppDialog<bool>(
       context: context,
       builder: (dialogContext) => AppAlertDialog(

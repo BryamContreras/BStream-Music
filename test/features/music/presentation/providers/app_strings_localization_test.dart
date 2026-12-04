@@ -1,16 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:bstream_music/features/music/presentation/providers/app_strings.dart';
+import 'package:bstream_music/features/music/presentation/providers/app_strings_translation_catalog.dart';
 
 void main() {
   group('AppLanguage', () {
     test('labels and persisted language codes cover all supported locales', () {
       const expected = <AppLanguage, (String, String)>{
-        AppLanguage.spanish: ('es', 'Español'),
         AppLanguage.english: ('en', 'English'),
+        AppLanguage.traditionalChinese: ('zh_TW', '繁體中文'),
+        AppLanguage.chinese: ('zh', '简体中文'),
+        AppLanguage.spanish: ('es', 'Español'),
         AppLanguage.portuguese: ('pt', 'Português'),
         AppLanguage.french: ('fr', 'Français'),
         AppLanguage.korean: ('ko', '한국어'),
-        AppLanguage.chinese: ('zh', '简体中文'),
         AppLanguage.japanese: ('ja', '日本語'),
       };
 
@@ -19,16 +21,60 @@ void main() {
         expect(entry.key.label, entry.value.$2);
         expect(AppLanguageLabel.fromCode(entry.value.$1), entry.key);
       }
-      expect(AppLanguageLabel.fromCode('unknown'), AppLanguage.spanish);
+      expect(defaultAppLanguage, AppLanguage.traditionalChinese);
+      expect(AppLanguageLabel.fromCode(null), AppLanguage.traditionalChinese);
+      expect(
+        AppLanguageLabel.fromCode('unknown'),
+        AppLanguage.traditionalChinese,
+      );
+      expect(
+        AppLanguageLabel.fromCode('zh-Hant'),
+        AppLanguage.traditionalChinese,
+      );
+      expect(
+        AppLanguageLabel.fromCode('zh-HK'),
+        AppLanguage.traditionalChinese,
+      );
+      expect(AppLanguageLabel.fromCode('zh-CN'), AppLanguage.chinese);
     });
+
+    test(
+      'priority order leads with English, Traditional Chinese, then Simplified Chinese',
+      () {
+        expect(AppLanguage.values.take(3).toList(), <AppLanguage>[
+          AppLanguage.english,
+          AppLanguage.traditionalChinese,
+          AppLanguage.chinese,
+        ]);
+      },
+    );
+
+    test(
+      'every translation catalog entry includes Traditional Chinese and all non-ES/EN locales',
+      () {
+        for (final entry in appStringTranslationCatalog.entries) {
+          expect(
+            entry.value,
+            hasLength(6),
+            reason: 'Missing locale slot for key: ${entry.key}',
+          );
+          expect(
+            entry.value[5].trim(),
+            isNotEmpty,
+            reason: 'Empty Traditional Chinese translation for: ${entry.key}',
+          );
+        }
+      },
+    );
   });
 
   test('static and interpolated strings use each selected translation', () {
     for (final language in <AppLanguage>[
+      AppLanguage.traditionalChinese,
+      AppLanguage.chinese,
       AppLanguage.portuguese,
       AppLanguage.french,
       AppLanguage.korean,
-      AppLanguage.chinese,
       AppLanguage.japanese,
     ]) {
       final strings = AppStrings(language);

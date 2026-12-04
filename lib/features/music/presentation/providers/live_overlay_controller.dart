@@ -299,7 +299,7 @@ class LiveOverlayController extends Notifier<LiveOverlaySnapshot> {
   var _playbackQueue = const PlaybackQueueState();
   var _accent = AppAccent.white;
   var _style = LiveWidgetStyle.classic;
-  var _strings = const AppStrings(AppLanguage.spanish);
+  var _strings = const AppStrings(defaultAppLanguage);
   String? _currentLiveItemId;
   var _operationGeneration = 0;
   final Map<String, String?> _resolvedArtwork = <String, String?>{};

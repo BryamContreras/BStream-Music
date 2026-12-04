@@ -340,10 +340,19 @@ class ReleaseNotesService {
   }
 }
 
-const _supportedLanguages = {'es', 'en', 'pt', 'fr', 'ko', 'zh', 'ja'};
+const _supportedLanguages = {'en', 'zh-TW', 'zh', 'es', 'pt', 'fr', 'ko', 'ja'};
 
-String _language(String value) =>
-    value.toLowerCase().split(RegExp('[-_]')).first;
+String _language(String value) {
+  final normalized = value.trim().toLowerCase().replaceAll('_', '-');
+  if (normalized == 'zh-tw' ||
+      normalized == 'zh-hk' ||
+      normalized == 'zh-mo' ||
+      normalized == 'zh-hant' ||
+      normalized.startsWith('zh-hant-')) {
+    return 'zh-TW';
+  }
+  return normalized.split('-').first;
+}
 
 String _translatedText(Map<String, dynamic> response) {
   final sentences = response['sentences'];
@@ -516,7 +525,20 @@ String? _headingLanguage(String value) {
     'português brasil' => 'pt',
     'fr' || 'français' || 'francais' || 'french' => 'fr',
     'ko' || '한국어' || 'korean' => 'ko',
-    'zh' || '中文' || '简体中文' || '繁體中文' || 'chinese' => 'zh',
+    'zh-tw' ||
+    'zh_tw' ||
+    'zh-hk' ||
+    'zh-hant' ||
+    '繁體中文' ||
+    'traditional chinese' => 'zh-TW',
+    'zh' ||
+    'zh-cn' ||
+    'zh_cn' ||
+    'zh-hans' ||
+    '中文' ||
+    '简体中文' ||
+    'simplified chinese' ||
+    'chinese' => 'zh',
     'ja' || '日本語' || 'japanese' => 'ja',
     _ => null,
   };

@@ -234,11 +234,12 @@ class LyricsTranslationService {
         alreadyInTargetLanguage: true,
       );
     }
+    final normalizedTarget = _normalizeTargetLanguage(targetLanguage);
     request._checkActive();
     final session = request._session = _sessionFactory();
     final detection = await session.request(
       String.fromCharCodes(source.runes.take(1000)),
-      targetLanguage,
+      normalizedTarget,
       detectOnly: true,
     );
     request._checkActive();
@@ -246,7 +247,7 @@ class LyricsTranslationService {
     if (sourceLanguage is! String || sourceLanguage.isEmpty) {
       throw const LyricsTranslationException();
     }
-    if (sourceLanguage.split('-').first == targetLanguage) {
+    if (_isSameTargetLanguage(sourceLanguage, normalizedTarget)) {
       return TranslatedLyricsView(
         syncedLines: List.unmodifiable(sourceLines),
         plainLyrics: null,
@@ -260,7 +261,10 @@ class LyricsTranslationService {
     Future<void> flush() async {
       if (batch.isEmpty) return;
       request._checkActive();
-      final response = await session.request(batch.join('\n'), targetLanguage);
+      final response = await session.request(
+        batch.join('\n'),
+        normalizedTarget,
+      );
       request._checkActive();
       final lines = _translatedText(response).split('\n');
       if (lines.length == batch.length &&
@@ -273,7 +277,7 @@ class LyricsTranslationService {
         // merges or inserts line breaks. Fall back serially, not in a burst.
         for (final line in batch) {
           request._checkActive();
-          final response = await session.request(line, targetLanguage);
+          final response = await session.request(line, normalizedTarget);
           request._checkActive();
           translations[line] = _translatedText(
             response,
@@ -330,4 +334,33 @@ class LyricsTranslationService {
     _active.clear();
     _cache.clear();
   }
+}
+
+String _normalizeTargetLanguage(String value) {
+  final normalized = value.trim().toLowerCase().replaceAll('_', '-');
+  if (normalized == 'zh-tw' ||
+      normalized == 'zh-hk' ||
+      normalized == 'zh-mo' ||
+      normalized == 'zh-hant' ||
+      normalized.startsWith('zh-hant-')) {
+    return 'zh-TW';
+  }
+  if (normalized == 'zh-cn' ||
+      normalized == 'zh-sg' ||
+      normalized == 'zh-hans' ||
+      normalized.startsWith('zh-hans-')) {
+    return 'zh-CN';
+  }
+  return normalized.isEmpty ? value : normalized;
+}
+
+bool _isSameTargetLanguage(String sourceLanguage, String normalizedTarget) {
+  final normalizedSource = _normalizeTargetLanguage(sourceLanguage);
+  if (normalizedSource.toLowerCase() == normalizedTarget.toLowerCase()) {
+    return true;
+  }
+  if (normalizedTarget == 'zh-TW' || normalizedSource == 'zh-TW') {
+    return false;
+  }
+  return normalizedSource.split('-').first == normalizedTarget.split('-').first;
 }

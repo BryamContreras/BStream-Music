@@ -1,12 +1,183 @@
 // Static UI translations generated for the app's supported languages.
 // Static UI labels are translated locally; dynamic content is handled separately.
 const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
+  'Audio output': <String>[
+    'Saída de áudio',
+    'Sortie audio',
+    '오디오 출력',
+    '音频输出',
+    'オーディオ出力',
+    '音訊輸出',
+  ],
+  'Choose where to listen to BStream. Only the player audio is affected.':
+      <String>[
+        'Escolha onde ouvir o BStream. Apenas o áudio do reprodutor é afetado.',
+        'Choisissez où écouter BStream. Seul le son du lecteur est modifié.',
+        'BStream을 들을 장치를 선택하세요. 플레이어의 오디오에만 적용됩니다.',
+        '选择播放 BStream 的设备。仅影响播放器的音频。',
+        'BStreamの再生先を選択してください。プレーヤーの音声にのみ適用されます。',
+        '選擇收聽 BStream 的裝置，僅會影響播放器音訊。',
+      ],
+  'System default': <String>[
+    'Padrão do sistema',
+    'Sortie système par défaut',
+    '시스템 기본값',
+    '系统默认',
+    'システムの既定',
+    '系統預設',
+  ],
+  'Player volume': <String>[
+    'Volume do reprodutor',
+    'Volume du lecteur',
+    '플레이어 볼륨',
+    '播放器音量',
+    'プレーヤーの音量',
+    '播放器音量',
+  ],
+  'Could not update the player audio.': <String>[
+    'Não foi possível atualizar o áudio do reprodutor.',
+    'Impossible de modifier le son du lecteur.',
+    '플레이어 오디오를 변경할 수 없습니다.',
+    '无法更改播放器音频。',
+    'プレーヤーの音声を変更できませんでした。',
+    '無法更新播放器音訊。',
+  ],
+  'Loading song': <String>[
+    'Carregando música',
+    'Chargement du morceau',
+    '노래 로드 중',
+    '正在加载歌曲',
+    '曲を読み込み中',
+    '正在載入歌曲',
+  ],
+  'Unavailable for this audio.': <String>[
+    'Indisponível para este áudio.',
+    'Indisponible pour cet audio.',
+    '이 오디오에서는 사용할 수 없습니다.',
+    '此音频暂不支持。',
+    'この音声では利用できません。',
+    '此音訊不支援此功能。',
+  ],
+  'Player styles, local music filters, lyrics, and settings': <String>[
+    'Estilos do player, filtros de músicas locais, letras e configurações',
+    'Styles du lecteur, filtres de musique locale, paroles et paramètres',
+    '플레이어 스타일, 로컬 음악 필터, 가사 및 설정',
+    '播放器样式、本地音乐筛选、歌词和设置',
+    'プレーヤースタイル、ローカル音楽のフィルター、歌詞、設定',
+    '播放器樣式、本機音樂篩選、歌詞與設定',
+  ],
+  'Added support for external audio source add-ons.': <String>[
+    'Agora é possível usar extensões para fontes de áudio externas.',
+    'Les extensions de sources audio externes sont désormais prises en charge.',
+    '이제 외부 오디오 소스 확장 기능을 지원합니다.',
+    '新增对外部音频来源扩展的支持。',
+    '外部音源の拡張機能に対応しました。',
+    '新增對外部音訊來源擴充功能的支援。',
+  ],
+  'A 10-band equalizer is now available.': <String>[
+    'Agora está disponível um equalizador de 10 bandas.',
+    'Un égaliseur à 10 bandes est désormais disponible.',
+    '이제 10밴드 이퀄라이저를 사용할 수 있습니다.',
+    '现已提供十段均衡器。',
+    '10バンドイコライザーが利用できるようになりました。',
+    '現已提供十頻段等化器。',
+  ],
+  'Support for higher quality audio whenever available.': <String>[
+    'Suporte a áudio de maior qualidade, sempre que disponível.',
+    'Prise en charge d’un son de meilleure qualité lorsqu’il est disponible.',
+    '더 높은 음질의 오디오가 제공되는 경우 재생을 지원합니다.',
+    '支持播放更高音质的音频（如有提供）。',
+    'より高音質の音源がある場合は、その再生に対応。',
+    '支援播放更高音質的音訊（如有提供）。',
+  ],
+  'Improved and optimized player style layouts.': <String>[
+    'Layouts dos estilos do player aprimorados e otimizados.',
+    'Les mises en page des styles du lecteur ont été améliorées et optimisées.',
+    '플레이어 스타일의 레이아웃을 개선하고 최적화했습니다.',
+    '改进并优化了播放器样式的布局。',
+    'プレーヤースタイルのレイアウトを改善し、最適化しました。',
+    '改進並最佳化播放器樣式版面配置。',
+  ],
+  'Added the new Spotify Style player.': <String>[
+    'Adicionado o novo player Spotify Style.',
+    'Le nouveau lecteur Spotify Style a été ajouté.',
+    '새로운 Spotify Style 플레이어를 추가했습니다.',
+    '新增 Spotify Style 播放器。',
+    '新しい Spotify Style プレーヤーを追加しました。',
+    '新增 Spotify Style 播放器。',
+  ],
+  'Added filtering options to the Local music tab.': <String>[
+    'Adicionadas opções de filtragem à aba de músicas locais.',
+    'Des options de filtrage ont été ajoutées à l’onglet de musique locale.',
+    '로컬 음악 탭에 필터 옵션을 추가했습니다.',
+    '在本地音乐标签页中新增筛选选项。',
+    'ローカル音楽タブにフィルター機能を追加しました。',
+    '在本機音樂分頁中新增篩選選項。',
+  ],
+  'Added word-by-word synchronized lyrics when timing is available.': <String>[
+    'Adicionado suporte a letras sincronizadas palavra por palavra quando houver dados de sincronização.',
+    'Les paroles synchronisées mot à mot sont désormais prises en charge lorsque les données de synchronisation sont disponibles.',
+    '단어별 타이밍 정보가 있는 경우 가사를 단어 단위로 동기화해 표시하도록 지원합니다.',
+    '新增逐词同步歌词支持，提供相应时间信息时即可使用。',
+    '単語ごとのタイミング情報がある場合に、歌詞を単語単位で同期表示できるようになりました。',
+    '新增逐字同步歌詞支援，在提供時間資訊時即可使用。',
+  ],
+  'Improved the Settings tab layout.': <String>[
+    'Layout da aba Configurações aprimorado.',
+    'La présentation de l’onglet Paramètres a été améliorée.',
+    '설정 탭의 레이아웃을 개선했습니다.',
+    '改进了设置标签页的布局。',
+    '設定タブのレイアウトを改善しました。',
+    '改進設定分頁的版面配置。',
+  ],
+  'Playlist artwork': <String>[
+    'Capa da playlist',
+    'Pochette de la playlist',
+    '재생목록 커버',
+    '播放列表封面',
+    'プレイリストのカバー',
+    '播放清單封面',
+  ],
+  'Customize playlist artwork with an image from your gallery.': <String>[
+    'Personalize a capa das suas playlists com uma imagem da sua galeria.',
+    'Personnalisez la pochette de vos playlists avec une image de votre galerie.',
+    '갤러리의 이미지로 재생목록 커버를 꾸밀 수 있습니다.',
+    '使用相册中的图片自定义播放列表封面。',
+    'ギャラリーの画像でプレイリストのカバーをカスタマイズできます。',
+    '使用相簿中的圖片自訂播放清單封面。',
+  ],
+  'Random': <String>['Aleatório', 'Aléatoire', '무작위', '随机', 'ランダム', '隨機'],
+  'Change playlist artwork': <String>[
+    'Alterar capa da playlist',
+    'Changer la pochette de la playlist',
+    '재생목록 커버 변경',
+    '更改播放列表封面',
+    'プレイリストのカバーを変更',
+    '變更播放清單封面',
+  ],
+  'Could not update the playlist artwork.': <String>[
+    'Não foi possível atualizar a capa da playlist.',
+    'Impossible de mettre à jour la pochette de la playlist.',
+    '재생목록 커버를 업데이트하지 못했습니다.',
+    '无法更新播放列表封面。',
+    'プレイリストのカバーを更新できませんでした。',
+    '無法更新播放清單封面。',
+  ],
+  'Your favorite song': <String>[
+    'Sua música favorita',
+    'Votre chanson préférée',
+    '내가 좋아하는 노래',
+    '你最喜欢的歌曲',
+    'お気に入りの曲',
+    '你最喜歡的歌曲',
+  ],
   'Add audio source': <String>[
     'Adicionar fonte de áudio',
     'Ajouter une source audio',
     '오디오 소스 추가',
     '添加音频来源',
     '音源を追加',
+    '新增音訊來源',
   ],
   'Extension URL': <String>[
     'URL da extensão',
@@ -14,6 +185,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '확장 기능 URL',
     '扩展链接',
     '拡張機能の URL',
+    '擴充功能網址',
   ],
   'Paste a compatible HTTP add-on URL or its manifest.json.': <String>[
     'Cole o URL de uma extensão HTTP compatível ou de seu manifest.json.',
@@ -21,6 +193,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '호환되는 HTTP 확장 기능 또는 해당 manifest.json의 URL을 붙여넣으세요.',
     '粘贴兼容的 HTTP 扩展或其 manifest.json 文件的链接。',
     '対応する HTTP 拡張機能またはその manifest.json の URL を貼り付けてください。',
+    '貼上相容的 HTTP 擴充功能或其 manifest.json 檔案的網址。',
   ],
   'Enter a valid HTTPS URL.': <String>[
     'Insira um URL HTTPS válido.',
@@ -28,6 +201,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '유효한 HTTPS URL을 입력하세요.',
     '输入有效的 HTTPS 链接。',
     '有効な HTTPS URL を入力してください。',
+    '請輸入有效的 HTTPS 網址。',
   ],
   'Could not connect to the source.': <String>[
     'Não foi possível conectar à fonte.',
@@ -35,6 +209,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '소스에 연결할 수 없습니다.',
     '无法连接到该来源。',
     '音源に接続できませんでした。',
+    '無法連線到此來源。',
   ],
   'This link does not point to a compatible audio add-on.': <String>[
     'Este link não aponta para uma extensão de áudio compatível.',
@@ -42,6 +217,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '호환되는 오디오 확장 기능의 링크가 아닙니다.',
     '此链接未指向兼容的音频扩展。',
     'このリンクは対応する音声拡張機能のものではありません。',
+    '此連結未指向相容的音訊擴充功能。',
   ],
   'This add-on requires restricted access or a specific audio output.': <String>[
     'Esta extensão exige acesso restrito ou uma saída de áudio específica.',
@@ -49,6 +225,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이 확장 기능에는 제한된 접근 권한 또는 특정 오디오 출력이 필요합니다.',
     '此扩展需要受限访问权限或特定的音频输出。',
     'この拡張機能には制限付きのアクセス権または特定の音声出力が必要です。',
+    '此擴充功能需要受限存取權限或特定的音訊輸出。',
   ],
   'This provider only accepts the official BitChord app.': <String>[
     'Este provedor só aceita o aplicativo oficial do BitChord.',
@@ -56,6 +233,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이 제공업체는 공식 BitChord 앱만 허용합니다.',
     '此提供方仅接受 BitChord 官方应用。',
     'このプロバイダーは公式の BitChord アプリのみ受け付けます。',
+    '此提供者僅接受 BitChord 官方應用程式。',
   ],
   'This provider requires a verified lossless audio output.': <String>[
     'Este provedor exige uma saída de áudio sem perdas verificada.',
@@ -63,6 +241,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이 제공업체는 검증된 무손실 오디오 출력을 요구합니다.',
     '此提供方要求验证无损音频输出。',
     'このプロバイダーは、検証済みのロスレス音声出力を要求します。',
+    '此提供者要求驗證無損音訊輸出。',
   ],
   'This catalog requires JavaScript modules. Paste the HTTPS URL of a compatible source.':
       <String>[
@@ -71,6 +250,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
         '이 카탈로그에는 JavaScript 모듈이 필요합니다. 호환되는 소스의 HTTPS URL을 붙여넣으세요.',
         '此目录需要 JavaScript 模块。请粘贴兼容来源的 HTTPS 链接。',
         'このカタログには JavaScript モジュールが必要です。対応する音源の HTTPS URL を貼り付けてください。',
+        '此目錄需要 JavaScript 模組。請貼上相容來源的 HTTPS 網址。',
       ],
   'The catalog has no available compatible HTTP sources.': <String>[
     'O catálogo não oferece fontes HTTP compatíveis disponíveis.',
@@ -78,6 +258,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이 카탈로그에는 사용 가능한 호환 HTTP 소스가 없습니다.',
     '此目录没有可用的兼容 HTTP 来源。',
     'このカタログには利用可能な対応 HTTP 音源がありません。',
+    '此目錄沒有可用的相容 HTTP 來源。',
   ],
   'Streaming only': <String>[
     'Somente streaming',
@@ -85,6 +266,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '스트리밍 전용',
     '仅限在线播放',
     'ストリーミングのみ',
+    '僅限串流播放',
   ],
   'Add-ons + YTMusic fallback': <String>[
     'Extensões + YTMusic como alternativa',
@@ -92,6 +274,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '확장 기능 + YTMusic 대체 재생',
     '扩展 + 备用 YTMusic',
     '拡張機能 + YTMusic への切り替え',
+    '擴充功能 + YTMusic 備援',
   ],
   'Other add-ons': <String>[
     'Outras extensões',
@@ -99,6 +282,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '다른 확장 기능',
     '其他扩展',
     'ほかの拡張機能',
+    '其他擴充功能',
   ],
   'Preferred add-on': <String>[
     'Extensão preferida',
@@ -106,6 +290,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '선호하는 확장 기능',
     '首选扩展',
     '優先する拡張機能',
+    '偏好擴充功能',
   ],
   '{source} is unavailable.': <String>[
     '{source} está indisponível.',
@@ -113,6 +298,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '{source} 소스를 사용할 수 없습니다.',
     '{source}不可用。',
     '{source}は利用できません。',
+    '{source}目前無法使用。',
   ],
   'Remove audio source': <String>[
     'Remover fonte de áudio',
@@ -120,6 +306,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '오디오 소스 삭제',
     '移除音频来源',
     '音源を削除',
+    '移除音訊來源',
   ],
   'High quality - Lossless': <String>[
     'Alta qualidade - Sem perdas',
@@ -127,12 +314,14 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '고음질 - 무손실',
     '高音质 - 无损',
     '高音質 - ロスレス',
+    '高音質 - 無損',
   ],
   'High quality - Hi-Res': <String>[
     'Alta qualidade - Hi-Res',
     'Haute qualité - Hi-Res',
     '고음질 - Hi-Res',
     '高音质 - Hi-Res',
+    '高音質 - Hi-Res',
     '高音質 - Hi-Res',
   ],
   '{bits}-bit': <String>[
@@ -141,6 +330,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '{bits}비트',
     '{bits} 位',
     '{bits}ビット',
+    '{bits} 位元',
   ],
   'Equalizer curve': <String>[
     'Curva de equalização',
@@ -148,14 +338,23 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이퀄라이저 곡선',
     '均衡器曲线',
     'イコライザーカーブ',
+    '等化器曲線',
   ],
-  'Equalizer': <String>['Equalizador', 'Égaliseur', '이퀄라이저', '均衡器', 'イコライザー'],
+  'Equalizer': <String>[
+    'Equalizador',
+    'Égaliseur',
+    '이퀄라이저',
+    '均衡器',
+    'イコライザー',
+    '等化器',
+  ],
   'Adjust the sound with presets or ten bands.': <String>[
     'Ajuste o som com predefinições ou dez bandas.',
     'Réglez le son avec des préréglages ou dix bandes.',
     '프리셋이나 10개 밴드로 사운드를 조절하세요.',
     '使用预设或十个频段调整声音。',
     'プリセットまたは10個のバンドで音を調整します。',
+    '使用預設集或十個頻段調整音色。',
   ],
   'Enable equalizer': <String>[
     'Ativar equalizador',
@@ -163,16 +362,25 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이퀄라이저 사용',
     '启用均衡器',
     'イコライザーを有効にする',
+    '啟用等化器',
   ],
-  'Enabled': <String>['Ativado', 'Activé', '활성화됨', '已启用', '有効'],
-  'Disabled': <String>['Desativado', 'Désactivé', '비활성화됨', '已停用', '無効'],
-  'Presets': <String>['Predefinições', 'Préréglages', '프리셋', '预设', 'プリセット'],
+  'Enabled': <String>['Ativado', 'Activé', '활성화됨', '已启用', '有効', '已啟用'],
+  'Disabled': <String>['Desativado', 'Désactivé', '비활성화됨', '已停用', '無効', '已停用'],
+  'Presets': <String>[
+    'Predefinições',
+    'Préréglages',
+    '프리셋',
+    '预设',
+    'プリセット',
+    '預設集',
+  ],
   'Reset equalizer': <String>[
     'Redefinir equalizador',
     'Réinitialiser l’égaliseur',
     '이퀄라이저 초기화',
     '重置均衡器',
     'イコライザーをリセット',
+    '重設等化器',
   ],
   'The equalizer is unavailable on this device.': <String>[
     'O equalizador não está disponível neste dispositivo.',
@@ -180,6 +388,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이 기기에서는 이퀄라이저를 사용할 수 없습니다.',
     '此设备无法使用均衡器。',
     'このデバイスではイコライザーを利用できません。',
+    '此裝置無法使用等化器。',
   ],
   'The equalizer only affects audio on this device, not cast playback.': <String>[
     'O equalizador só afeta o áudio deste dispositivo, não a transmissão.',
@@ -187,6 +396,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이퀄라이저는 이 기기의 오디오에만 적용되며 전송 중에는 적용되지 않습니다.',
     '均衡器仅影响此设备的音频，不影响投放播放。',
     'イコライザーはこのデバイスの音声にのみ適用され、キャスト再生には適用されません。',
+    '等化器僅影響此裝置的音訊，不影響投放播放。',
   ],
   'Could not apply the equalizer. Try another setting.': <String>[
     'Não foi possível aplicar o equalizador. Tente outro ajuste.',
@@ -194,15 +404,24 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이퀄라이저를 적용할 수 없습니다. 다른 설정을 시도하세요.',
     '无法应用均衡器，请尝试其他设置。',
     'イコライザーを適用できませんでした。別の設定をお試しください。',
+    '無法套用等化器，請嘗試其他設定。',
   ],
-  'Flat': <String>['Plano', 'Neutre', '플랫', '平直', 'フラット'],
-  'Acoustic': <String>['Acústico', 'Acoustique', '어쿠스틱', '原声', 'アコースティック'],
+  'Flat': <String>['Plano', 'Neutre', '플랫', '平直', 'フラット', '平坦'],
+  'Acoustic': <String>[
+    'Acústico',
+    'Acoustique',
+    '어쿠스틱',
+    '原声',
+    'アコースティック',
+    '原音',
+  ],
   'Bass boost': <String>[
     'Reforço de graves',
     'Renforcement des basses',
     '저음 강화',
     '低音增强',
     '低音強調',
+    '低音增強',
   ],
   'Bass cut': <String>[
     'Redução de graves',
@@ -210,14 +429,16 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '저음 감소',
     '低音减弱',
     '低音低減',
+    '低音減弱',
   ],
-  'Vocal': <String>['Voz', 'Voix', '보컬', '人声', 'ボーカル'],
+  'Vocal': <String>['Voz', 'Voix', '보컬', '人声', 'ボーカル', '人聲'],
   'Treble boost': <String>[
     'Reforço de agudos',
     'Renforcement des aigus',
     '고음 강화',
     '高音增强',
     '高音強調',
+    '高音增強',
   ],
   'Treble cut': <String>[
     'Redução de agudos',
@@ -225,6 +446,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '고음 감소',
     '高音减弱',
     '高音低減',
+    '高音減弱',
   ],
   'Loudness': <String>[
     'Sonoridade',
@@ -232,33 +454,37 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '라우드니스',
     '响度',
     'ラウドネス',
+    '響度',
   ],
-  'Spoken word': <String>['Palavra falada', 'Parole', '음성', '语音', 'スピーチ'],
+  'Spoken word': <String>['Palavra falada', 'Parole', '음성', '语音', 'スピーチ', '語音'],
   'Electronic': <String>[
     'Eletrônica',
     'Électronique',
     '일렉트로닉',
     '电子',
     'エレクトロニック',
+    '電子',
   ],
-  'Rock': <String>['Rock', 'Rock', '록', '摇滚', 'ロック'],
-  'Hip-hop': <String>['Hip-hop', 'Hip-hop', '힙합', '嘻哈', 'ヒップホップ'],
-  'Jazz': <String>['Jazz', 'Jazz', '재즈', '爵士', 'ジャズ'],
-  'Classical': <String>['Clássica', 'Classique', '클래식', '古典', 'クラシック'],
+  'Rock': <String>['Rock', 'Rock', '록', '摇滚', 'ロック', '搖滾'],
+  'Hip-hop': <String>['Hip-hop', 'Hip-hop', '힙합', '嘻哈', 'ヒップホップ', '嘻哈'],
+  'Jazz': <String>['Jazz', 'Jazz', '재즈', '爵士', 'ジャズ', '爵士'],
+  'Classical': <String>['Clássica', 'Classique', '클래식', '古典', 'クラシック', '古典'],
   'Small speakers': <String>[
     'Alto-falantes pequenos',
     'Petites enceintes',
     '소형 스피커',
     '小型扬声器',
     '小型スピーカー',
+    '小型喇叭',
   ],
-  'Late night': <String>['Noite', 'Nuit', '심야', '深夜', '深夜'],
+  'Late night': <String>['Noite', 'Nuit', '심야', '深夜', '深夜', '深夜'],
   'Audio sources': <String>[
     'Fontes de áudio',
     'Sources audio',
     '오디오 소스',
     '音频来源',
     '音声ソース',
+    '音訊來源',
   ],
   'Choose providers for playback and downloads.': <String>[
     'Escolha os provedores para reprodução e downloads.',
@@ -266,6 +492,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '재생 및 다운로드 제공업체를 선택하세요.',
     '选择播放和下载的音频来源。',
     '再生とダウンロードの音声ソースを選択します。',
+    '選擇播放與下載的音訊來源。',
   ],
   'Primary source, always enabled.': <String>[
     'Fonte principal, sempre ativa.',
@@ -273,6 +500,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '항상 활성화되는 기본 소스입니다.',
     '主要来源，始终启用。',
     '常に有効な基本ソースです。',
+    '主要來源，始終啟用。',
   ],
   'Improve audio when a higher quality version is available.': <String>[
     'Melhora o áudio quando uma versão de maior qualidade está disponível.',
@@ -280,6 +508,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '더 높은 품질의 버전이 있으면 오디오를 개선합니다.',
     '有更高音质版本时提升音质。',
     '高音質のバージョンがある場合に音質を向上します。',
+    '有更高音質版本時自動提升音質。',
   ],
   'Always enabled': <String>[
     'Sempre ativa',
@@ -287,6 +516,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '항상 활성화',
     '始终启用',
     '常に有効',
+    '始終啟用',
   ],
   'Data saving': <String>[
     'Economia de dados',
@@ -294,12 +524,14 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '데이터 절약',
     '流量节省',
     'データ節約',
+    '節省行動數據',
   ],
   'Audio quality': <String>[
     'Qualidade do áudio',
     'Qualité audio',
     '음질',
     '音质',
+    '音質',
     '音質',
   ],
   'Streaming audio': <String>[
@@ -308,6 +540,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '스트리밍 오디오',
     '流式音频',
     'ストリーミング音声',
+    '串流音訊',
   ],
   'Download quality': <String>[
     'Qualidade do download',
@@ -315,6 +548,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '다운로드 음질',
     '下载音质',
     'ダウンロード音質',
+    '下載音質',
   ],
   'JioSaavn + YTMusic fallback': <String>[
     'JioSaavn + YTMusic de reserva',
@@ -322,6 +556,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'JioSaavn + 대체 YTMusic',
     'JioSaavn + 备用 YTMusic',
     'JioSaavn + 代替 YTMusic',
+    'JioSaavn + YTMusic 備援',
   ],
   'Set streaming and download quality separately.': <String>[
     'Ajuste separadamente a qualidade do streaming e dos downloads.',
@@ -329,20 +564,23 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '스트리밍과 다운로드의 음질을 따로 설정하세요.',
     '分别设置流式播放和下载的音质。',
     'ストリーミングとダウンロードの音質を個別に設定します。',
+    '分別設定串流播放與下載的音質。',
   ],
-  'Wi-Fi': <String>['Wi-Fi', 'Wi-Fi', 'Wi-Fi', 'Wi-Fi', 'Wi-Fi'],
+  'Wi-Fi': <String>['Wi-Fi', 'Wi-Fi', 'Wi-Fi', 'Wi-Fi', 'Wi-Fi', 'Wi-Fi'],
   'Mobile data': <String>[
     'Dados móveis',
     'Données mobiles',
     '모바일 데이터',
     '移动数据',
     'モバイルデータ',
+    '行動數據',
   ],
   'High quality': <String>[
     'Alta qualidade',
     'Haute qualité',
     '고음질',
     '高音质',
+    '高音質',
     '高音質',
   ],
   'Standard quality': <String>[
@@ -351,12 +589,14 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '표준 음질',
     '标准音质',
     '標準音質',
+    '標準音質',
   ],
   'Low quality': <String>[
     'Baixa qualidade',
     'Basse qualité',
     '저음질',
     '低音质',
+    '低音質',
     '低音質',
   ],
   'Improving quality…': <String>[
@@ -365,6 +605,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '음질 개선 중…',
     '正在提升音质…',
     '音質を向上中…',
+    '正在提升音質…',
   ],
   'Update file metadata': <String>[
     'Atualizar metadados dos arquivos',
@@ -372,6 +613,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '파일 메타데이터 업데이트',
     '更新文件元数据',
     'ファイルのメタデータを更新',
+    '更新檔案中繼資料',
   ],
   'Updating metadata: ZXQPH0X of ZXQPH1X': <String>[
     'Atualizando metadados: ZXQPH0X de ZXQPH1X',
@@ -379,6 +621,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '메타데이터 업데이트 중: ZXQPH1X개 중 ZXQPH0X개',
     '正在更新元数据：ZXQPH0X / ZXQPH1X',
     'メタデータを更新中：ZXQPH0X / ZXQPH1X',
+    '正在更新中繼資料：ZXQPH0X / ZXQPH1X',
   ],
   'Updated: ZXQPH0X · Skipped: ZXQPH1X · Failed: ZXQPH2X': <String>[
     'Atualizados: ZXQPH0X · Ignorados: ZXQPH1X · Falhas: ZXQPH2X',
@@ -386,6 +629,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '업데이트: ZXQPH0X · 건너뜀: ZXQPH1X · 실패: ZXQPH2X',
     '已更新：ZXQPH0X · 已跳过：ZXQPH1X · 失败：ZXQPH2X',
     '更新済み：ZXQPH0X · スキップ：ZXQPH1X · 失敗：ZXQPH2X',
+    '已更新：ZXQPH0X · 已略過：ZXQPH1X · 失敗：ZXQPH2X',
   ],
   'Could not update file metadata. Try again.': <String>[
     'Não foi possível atualizar os metadados dos arquivos. Tente novamente.',
@@ -393,6 +637,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '파일 메타데이터를 업데이트할 수 없습니다. 다시 시도해 주세요.',
     '无法更新文件元数据。请重试。',
     'ファイルのメタデータを更新できませんでした。もう一度お試しください。',
+    '無法更新檔案中繼資料，請再試一次。',
   ],
   'Share lyrics': <String>[
     'Compartilhar letra',
@@ -432,8 +677,9 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '가사 배경',
     '歌词背景',
     '歌詞の背景',
+    '歌詞背景',
   ],
-  'Animated': <String>['Animado', 'Animé', '애니메이션', '动态', 'アニメーション'],
+  'Animated': <String>['Animado', 'Animé', '애니메이션', '动态', 'アニメーション', '動態'],
   'Background': <String>['Fundo', 'Fond', '배경', '背景', '背景', '背景'],
   'Text color': <String>[
     'Cor do texto',
@@ -792,7 +1038,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '좋은 아침',
     '早上好',
     'おはようございます',
-    '早上好',
+    '早安',
   ],
   'Good afternoon': <String>[
     'Boa tarde',
@@ -800,7 +1046,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '안녕하세요',
     '下午好',
     'こんにちは',
-    '下午好',
+    '午安',
   ],
   'Refresh recommendations': <String>[
     'Recomendações de atualização',
@@ -987,7 +1233,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '재생목록 동기화',
     '同步播放列表',
     'プレイリストを同期',
-    '同步播放列表',
+    '同步播放清單',
   ],
   'Your local playlists will stay': <String>[
     'Suas playlists locais permanecerão',
@@ -1051,7 +1297,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '재생목록 동기화 중...',
     '正在同步播放列表…',
     'プレイリストを同期しています....',
-    '正在同步播放列表…',
+    '正在同步播放清單…',
   ],
   'Playlists synchronized': <String>[
     'Listas de reprodução sincronizadas',
@@ -1059,7 +1305,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '재생목록 동기화됨',
     '已同步的播放列表',
     'プレイリストが同期されました',
-    '已同步的播放列表',
+    '已同步的播放清單',
   ],
   'Imported 1 playlist from YouTube Music.': <String>[
     'Importou 1 lista de reprodução do YouTube Music.',
@@ -1212,7 +1458,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '내 재생 목록',
     '我的播放列表',
     'マイプレイリスト',
-    '我的播放列表',
+    '我的播放清單',
   ],
   'This selection could not be loaded.': <String>[
     'Esta seleção não pôde ser carregada.',
@@ -1236,7 +1482,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '최근에 재생한 노래가 아직 없습니다.',
     '尚未播放最近播放的歌曲。',
     '最近再生した曲はまだありません。',
-    '尚未播放最近播放的歌曲。',
+    '目前還沒有最近播放的歌曲。',
   ],
   'Search': <String>['Pesquisar', 'Recherche', '검색', '搜索', '検索', '搜尋'],
   'Clear search': <String>[
@@ -1248,7 +1494,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '清除搜尋',
   ],
   'Player': <String>['Reprodutor', 'Lecteur', '플레이어', '播放器', 'プレーヤー', '播放器'],
-  'Local': <String>['No dispositivo', 'Appareil', '로컬', '本地', 'ローカル', '本地'],
+  'Local': <String>['No dispositivo', 'Appareil', '로컬', '本地', 'ローカル', '本機'],
   'Local music': <String>[
     'Música local',
     'Musique locale',
@@ -1494,7 +1740,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'ZXQPH0X 노래',
     'ZXQPH0X歌曲',
     'ZXQPH0X曲',
-    'ZXQPH0X歌曲',
+    'ZXQPH0X 首歌曲',
   ],
   'Play': <String>['Play', 'Lecture', '재생', '播放', '再生', '播放'],
   'Pause': <String>['Pause', 'Pause', '일시 중지', '暂停', '一時停止', '暫停'],
@@ -1845,7 +2091,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '使用正常對齊',
   ],
   'Normal': <String>['Normal', 'Normal', 'Normal', '正常', '通常の', '正常'],
-  'Centered': <String>['Centrado', 'Centré', 'Centered', '居中', '中央揃え', '居中'],
+  'Centered': <String>['Centrado', 'Centré', 'Centered', '居中', '中央揃え', '置中'],
   'Lyrics appearance': <String>[
     'Aparência da letra',
     'Apparence des paroles',
@@ -2029,7 +2275,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '재생목록 공유',
     '分享播放列表',
     'プレイリストを共有',
-    '分享播放列表',
+    '分享播放清單',
   ],
   'CSV file': <String>[
     'Arquivo .csv',
@@ -2538,7 +2784,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '재생 목록',
     '播放列表',
     'プレイリスト',
-    '播放列表',
+    '播放清單',
   ],
   'New playlist': <String>[
     'Nova playlist',
@@ -2546,7 +2792,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '새 재생 목록',
     '新播放列表',
     '新しいプレイリスト',
-    '新播放列表',
+    '新增播放清單',
   ],
   'Create playlist': <String>[
     'Criar lista de reprodução',
@@ -2597,7 +2843,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '아직 로컬 재생목록이 없습니다.',
     '尚未有本地播放列表。',
     'ローカル プレイリストはまだありません。',
-    '尚未有本地播放列表。',
+    '目前還沒有本機播放清單。',
   ],
   'This playlist no longer exists.': <String>[
     'Esta lista de reprodução não existe mais.',
@@ -2605,7 +2851,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '이 재생목록은 더 이상 존재하지 않습니다.',
     '此播放列表不再存在。',
     'このプレイリストはもう存在しません。',
-    '此播放列表不再存在。',
+    '此播放清單已不存在。',
   ],
   'Delete song': <String>[
     'Excluir música',
@@ -3154,11 +3400,37 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
   'Custom': <String>[
     'Personalizado',
     'Personnalisé',
-    'Custom',
+    '사용자 지정',
     '自定义',
     'カスタム',
-    '自定義',
+    '自訂',
   ],
+  'The session is stored encrypted only on this device.': <String>[
+    'A sessão é armazenada criptografada somente neste dispositivo.',
+    'La session est stockée de manière chiffrée uniquement sur cet appareil.',
+    '세션은 이 기기에만 암호화되어 저장됩니다.',
+    '会话仅加密存储在此设备上。',
+    'セッションはこのデバイスにのみ暗号化して保存されます。',
+    '工作階段僅會加密儲存在此裝置上。',
+  ],
+  'Done': <String>['Concluído', 'Terminé', '완료', '完成', '完了', '完成'],
+  'Sign out?': <String>[
+    'Sair da conta?',
+    'Se déconnecter ?',
+    '로그아웃할까요?',
+    '退出登录？',
+    'ログアウトしますか？',
+    '確定要登出嗎？',
+  ],
+  'The encrypted YouTube Music session will be removed from this device. Your local library will not be deleted.':
+      <String>[
+        'A sessão criptografada do YouTube Music será removida deste dispositivo. Sua biblioteca local não será excluída.',
+        'La session chiffrée de YouTube Music sera supprimée de cet appareil. Votre bibliothèque locale ne sera pas supprimée.',
+        '이 기기에서 암호화된 YouTube Music 세션이 제거됩니다. 로컬 라이브러리는 삭제되지 않습니다.',
+        '此设备上加密的 YouTube Music 会话将被移除。您的本地音乐库不会被删除。',
+        'このデバイスから暗号化された YouTube Music セッションが削除されます。ローカルライブラリは削除されません。',
+        '此裝置上加密的 YouTube Music 工作階段將會移除，您的本機音樂庫不會被刪除。',
+      ],
   'Could not use that photo. Try another image.': <String>[
     'Não foi possível usar essa foto. Tente outra imagem.',
     'Impossible d\'utiliser cette photo. Essayez une autre image.',
@@ -3167,7 +3439,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'それは使用できませんでした写真。別の画像をお試しください。',
     '無法使用該照片。嘗試另一個影象。',
   ],
-  'Accent': <String>['Accent', 'Accent', 'Accent', '重音', 'アクセント', '重音'],
+  'Accent': <String>['Accent', 'Accent', 'Accent', '重音', 'アクセント', '強調色'],
   'Transparent': <String>[
     'Transparente',
     'Transparent',
@@ -3248,7 +3520,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'ZXQPH0X 채널',
     'ZXQPH0X 通道',
     'ZXQPH0Xチャンネル',
-    'ZXQPH0X 通道',
+    'ZXQPH0X 聲道',
   ],
   'Classic Vinyl': <String>[
     'Vinil clássico',
@@ -3749,7 +4021,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '라이브 위젯',
     '直播小部件',
     'ライブ ウィジェット',
-    '直播小部件',
+    '直播小工具',
   ],
   'Choose the design shown on your stream. It uses the app accent color.': <String>[
     'Escolha o design mostrado em seu stream. Ele usa a cor de destaque do aplicativo.',
@@ -3782,7 +4054,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'SEARCHING',
     'SEARCHING',
     'SEARCHING',
-    'SEARCHING',
+    '搜尋中',
   ],
   'LOADING': <String>[
     'LOADING',
@@ -3790,7 +4062,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'LOADING',
     'LOADING',
     'LOADING',
-    'LOADING',
+    '載入中',
   ],
   'Enable the local browser source whenever you want; no LIVE connection is required.':
       <String>[
@@ -3832,7 +4104,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '로컬 오버레이 중지 중...',
     '停止本地 Overlay...',
     'ローカル オーバーレイを停止しています...',
-    '停止本地 Overlay...',
+    '正在停止本機覆蓋層…',
   ],
   'This feature is available only in the PC version.': <String>[
     'Este recurso está disponível apenas na versão para PC.',
@@ -4013,7 +4285,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '찾을 수 없음',
     '未找到',
     '見つかりませんでした。',
-    '未找到',
+    '找不到',
   ],
   'Select downloads folder': <String>[
     'Selecione a pasta de downloads',
@@ -4127,7 +4399,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     '새 버전 사용 가능',
     '可用新版本',
     '新しいバージョンが利用可能',
-    '可用新版本',
+    '有新版本可用',
   ],
   'BStream Music ZXQPH0X is available. Current version: ZXQPH1X.': <String>[
     'BStream Music ZXQPH0X está disponível. Versão atual: ZXQPH1X.',
@@ -4247,7 +4519,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'ZXQPH0X song',
     'ZXQPH0X 歌曲',
     'ZXQPH0X 曲',
-    'ZXQPH0X 歌曲',
+    'ZXQPH0X 首歌曲',
   ],
   'ZXQPH0X Song': <String>[
     'ZXQPH0X Song',
@@ -4255,7 +4527,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'ZXQPH0X Song',
     'ZXQPH0X 歌曲',
     'ZXQPH0X 曲',
-    'ZXQPH0X 歌曲',
+    'ZXQPH0X 首歌曲',
   ],
   'ZXQPH0X Songs': <String>[
     'ZXQPH0X Songs',
@@ -4263,7 +4535,7 @@ const Map<String, List<String>> _appStringTranslations = <String, List<String>>{
     'ZXQPH0X Songs',
     'ZXQPH0X 歌曲',
     'ZXQPH0X 曲',
-    'ZXQPH0X 歌曲',
+    'ZXQPH0X 首歌曲',
   ],
   'Playback Queue - ZXQPH0X Song': <String>[
     'Fila de reprodução - ZXQPH0X Música',
@@ -4401,10 +4673,16 @@ const Map<String, int> _appStringLanguageIndex = <String, int>{
   'fr': 1,
   'ko': 2,
   'zh': 3,
+  'zh-cn': 3,
+  'zh-sg': 3,
+  'zh-hans': 3,
   'ja': 4,
-  'zh_TW': 5,
-  'zh_HK': 5,
-  'zh-Hant': 5,
+  'zh-tw': 5,
+  'zh-hk': 5,
+  'zh-mo': 5,
+  'zh-hant': 5,
+  'zh-hant-tw': 5,
+  'zh-hant-hk': 5,
 };
 
 final List<_AppStringTranslationTemplate> _dynamicAppStringTranslations = () {
@@ -4415,8 +4693,13 @@ final List<_AppStringTranslationTemplate> _dynamicAppStringTranslations = () {
   return entries.map(_AppStringTranslationTemplate.new).toList(growable: false);
 }();
 
+/// Exposes catalog entries for localization completeness verification tests.
+Map<String, List<String>> get appStringTranslationCatalog =>
+    _appStringTranslations;
+
 String? translateAppString(String english, String languageCode) {
-  final index = _appStringLanguageIndex[languageCode];
+  final normalizedCode = languageCode.trim().toLowerCase().replaceAll('_', '-');
+  final index = _appStringLanguageIndex[normalizedCode];
   if (index == null) return null;
   final exact = _appStringTranslations[english];
   if (exact != null) {

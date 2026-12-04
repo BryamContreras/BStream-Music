@@ -57,9 +57,9 @@ void main() {
         ],
       );
 
-      await cache.write('en', snapshot);
+      await cache.write('es', snapshot);
 
-      final restored = await cache.read('en');
+      final restored = await cache.read('es');
       expect(restored?.usesLiveYouTubeMusicCategories, isTrue);
       expect(restored?.categories.single.title, 'ConcentraciÃ³n');
       expect(restored?.categories.single.params, 'opaque-focus');

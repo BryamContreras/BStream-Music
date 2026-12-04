@@ -223,7 +223,7 @@ final homeScreenWidgetSyncProvider = Provider<void>((ref) {
         ref.read(settingsControllerProvider).value?.accent ?? AppAccent.white;
     final language =
         ref.read(settingsControllerProvider).value?.language ??
-        AppLanguage.english;
+        defaultAppLanguage;
     final hasTrack =
         snapshot?.trackId != null || (snapshot?.title?.isNotEmpty ?? false);
     final currentTrackId = snapshot?.trackId;
@@ -632,7 +632,7 @@ final currentLyricsTranslationProvider =
         settingsControllerProvider.select(
           (settings) => (
             enabled: settings.value?.lyricsTranslationEnabled == true,
-            language: settings.value?.language ?? AppLanguage.english,
+            language: settings.value?.language ?? defaultAppLanguage,
           ),
         ),
       );
@@ -644,7 +644,7 @@ final currentLyricsTranslationProvider =
       }
       final request = ref
           .watch(lyricsTranslationServiceProvider)
-          .translateDocument(lyrics, targetLanguage: mode.language.code);
+          .translateDocument(lyrics, targetLanguage: mode.language.bcp47Tag);
       ref.onDispose(request.cancel);
       return request.result;
     }, retry: (_, _) => null);
@@ -979,20 +979,15 @@ final libraryOperationCoordinatorProvider =
 final youtubeMusicSearchProvider = Provider<YouTubeMusicSearch>((ref) {
   final language = ref.watch(
     settingsControllerProvider.select(
-      (settings) => settings.value?.language ?? AppLanguage.english,
+      (settings) => settings.value?.language ?? defaultAppLanguage,
     ),
   );
-  final hl = switch(language){
-    AppLanguage.traditionalChinese => 'zh-TW',
-    AppLanguage.chinese => 'zh-CN',
-    _ => language.code,
-  };
   final service = InnerTubeSearchService(
     visitorDataStore: const SharedPreferencesInnerTubeVisitorDataStore(),
     region: _innerTubeDeviceRegion(),
-    language: hl,
+    language: language.bcp47Tag,
   );
-    ref.onDispose(service.dispose);
+  ref.onDispose(service.dispose);
   return service;
 });
 
@@ -2808,7 +2803,7 @@ RemoteCollectionData _remoteCollectionDataFromAuthenticatedPlaylist(
     if (!entry.isAvailable || videoId == null || videoId.isEmpty) {
       continue;
     }
-  tracks.add(
+    tracks.add(
       TrackInfo(
         id: videoId,
         title: entry.title,
