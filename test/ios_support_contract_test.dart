@@ -137,7 +137,7 @@ void main() {
       expect(project, contains('NowPlayingWidget.swift in Sources'));
       expect(
         project,
-        contains('NowPlayingWidget.appex in Embed App Extensions'),
+        contains('NowPlayingWidget.appex in Embed Foundation Extensions'),
       );
       expect(project, contains('com.bstream.bstreamMusic.NowPlayingWidget'));
       for (final path in <String>[

@@ -1748,6 +1748,9 @@ ProviderContainer _containerFor(
 }) {
   final container = ProviderContainer(
     overrides: [
+      appStringsProvider.overrideWithValue(
+        const AppStrings(AppLanguage.spanish),
+      ),
       youtubeMusicSearchProvider.overrideWithValue(source),
       youtubeMusicAuthenticatedHomeProvider.overrideWithValue(
         authenticatedHome,
