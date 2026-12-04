@@ -10,6 +10,7 @@ import '../pages/youtube_music_login_page.dart';
 import '../providers/app_strings.dart';
 import '../providers/music_providers.dart'
     show
+        YouTubeMusicPlaylistSyncPhase,
         YouTubeMusicPlaylistSyncState,
         playlistsControllerProvider,
         youtubeMusicPlaylistSyncControllerProvider;
@@ -127,11 +128,19 @@ class _YouTubeMusicAccountButtonState
             final currentProfile = dialogRef
                 .watch(youtubeMusicAuthControllerProvider)
                 .profile;
+            final sync = dialogRef.watch(
+              youtubeMusicPlaylistSyncControllerProvider,
+            );
+            final sameAccount = sync.consentAccountKey == profile.accountKey;
             return YouTubeMusicAccountDialog(
               profile: currentProfile?.channelId == profile.channelId
                   ? currentProfile!
                   : profile,
               strings: strings,
+              syncStatusMessage: sameAccount
+                  ? sync.message ?? strings.playlistSyncNotStarted
+                  : strings.playlistSyncNotStarted,
+              isSyncing: sameAccount && sync.isSyncing,
               onSyncNow: () => _syncNow(strings),
               onLogout: () => ref
                   .read(youtubeMusicAuthControllerProvider.notifier)
@@ -253,6 +262,11 @@ class _YouTubeMusicAccountButtonState
       await _showConsentPrompt(accountKey, strings);
       return;
     }
+    if (result == null &&
+        syncState.phase != YouTubeMusicPlaylistSyncPhase.error) {
+      _showMessage(strings.playlistSyncNotStarted);
+      return;
+    }
     _showSyncMessage(strings, syncState);
   }
 
@@ -260,7 +274,11 @@ class _YouTubeMusicAccountButtonState
     AppStrings strings,
     YouTubeMusicPlaylistSyncState syncState,
   ) {
-    final message = syncState.message ?? strings.playlistsSynchronized;
+    final message = syncState.message ?? strings.playlistSyncNotStarted;
+    _showMessage(message);
+  }
+
+  void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -277,10 +295,20 @@ class _YouTubeMusicAccountButtonState
     final conflicts = await controller.unresolvedConflicts();
     if (!context.mounted) return;
     if (conflicts.isEmpty) {
+      final syncState = ref.read(youtubeMusicPlaylistSyncControllerProvider);
+      final status = syncState.phase == YouTubeMusicPlaylistSyncPhase.error
+          ? syncState.message
+          : null;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text(strings.noPlaylistSyncConflicts)),
+          SnackBar(
+            content: Text(
+              status == null
+                  ? strings.noPlaylistSyncConflicts
+                  : '${strings.noPlaylistSyncConflicts} $status',
+            ),
+          ),
         );
       return;
     }

@@ -14,12 +14,14 @@ class PlaylistAccountSyncResult {
     required this.results,
     required this.importedRemoteCount,
     required this.linkedLocalCount,
+    this.uploadedLocalCount = 0,
     this.bootstrapError,
   });
 
   final Map<PlaylistSyncKey, PlaylistSyncResult> results;
   final int importedRemoteCount;
   final int linkedLocalCount;
+  final int uploadedLocalCount;
   final Object? bootstrapError;
 }
 
@@ -277,13 +279,19 @@ class PlaylistAccountSyncCoordinator {
     final bindings = await _store.listBindings(accountKey: normalizedAccount);
     _ensurePersistenceAllowed();
     final results = <PlaylistSyncKey, PlaylistSyncResult>{};
+    var uploadedLocalCount = 0;
     for (final binding in bindings) {
       _ensurePersistenceAllowed();
       if (trigger != PlaylistSyncTrigger.manual &&
           binding.mode == PlaylistSyncMode.manual) {
         continue;
       }
-      results[binding.key] = await _engine.sync(binding.key, trigger: trigger);
+      final result = await _engine.sync(binding.key, trigger: trigger);
+      results[binding.key] = result;
+      if (binding.remotePlaylistId == null &&
+          result.disposition == PlaylistSyncDisposition.synchronized) {
+        uploadedLocalCount += 1;
+      }
       _ensurePersistenceAllowed();
     }
     _ensurePersistenceAllowed();
@@ -291,6 +299,7 @@ class PlaylistAccountSyncCoordinator {
       results: Map<PlaylistSyncKey, PlaylistSyncResult>.unmodifiable(results),
       importedRemoteCount: importedRemoteCount,
       linkedLocalCount: linkedLocalCount,
+      uploadedLocalCount: uploadedLocalCount,
       bootstrapError: bootstrapError,
     );
   }

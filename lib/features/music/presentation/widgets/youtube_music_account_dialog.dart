@@ -13,6 +13,8 @@ class YouTubeMusicAccountDialog extends StatelessWidget {
     this.onChangeAccount,
     this.onSyncNow,
     this.onResolveConflicts,
+    this.syncStatusMessage,
+    this.isSyncing = false,
     this.strings,
   });
 
@@ -21,6 +23,8 @@ class YouTubeMusicAccountDialog extends StatelessWidget {
   final VoidCallback? onChangeAccount;
   final Future<void> Function()? onSyncNow;
   final Future<void> Function()? onResolveConflicts;
+  final String? syncStatusMessage;
+  final bool isSyncing;
   final AppStrings? strings;
 
   @override
@@ -30,6 +34,7 @@ class YouTubeMusicAccountDialog extends StatelessWidget {
     return AppAlertDialog(
       key: const Key('youtube-music-account-dialog'),
       title: Text(text.youtubeMusicAccount),
+      scrollable: true,
       content: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
         child: Column(
@@ -62,6 +67,18 @@ class YouTubeMusicAccountDialog extends StatelessWidget {
               ),
               textAlign: TextAlign.center,
             ),
+            if (syncStatusMessage != null) ...<Widget>[
+              const SizedBox(height: 12),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  syncStatusMessage!,
+                  key: const Key('youtube-music-account-sync-status'),
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
           ],
         ),
       ),
@@ -69,10 +86,12 @@ class YouTubeMusicAccountDialog extends StatelessWidget {
         if (onSyncNow != null)
           TextButton.icon(
             key: const Key('youtube-music-account-sync'),
-            onPressed: () async {
-              Navigator.of(context).pop();
-              await onSyncNow!();
-            },
+            onPressed: isSyncing
+                ? null
+                : () async {
+                    Navigator.of(context).pop();
+                    await onSyncNow!();
+                  },
             icon: const Icon(Icons.sync),
             label: Text(text.syncNow),
           ),

@@ -283,6 +283,7 @@ class YouTubeMusicAccountParser {
     _savedPlaylistContainers(root),
     _savedPlaylistRendererNames,
     _isVerifiablePlaylistSummary,
+    isNonDataItem: _isCreatePlaylistControl,
   );
 
   bool isSubscribedArtistPage(Object? root) => _isCollectionPage(
@@ -610,8 +611,9 @@ bool _isCollectionPage(
   Object? root,
   List<Map<String, Object?>> containers,
   List<String> rendererNames,
-  _RendererVerifier verifier,
-) {
+  _RendererVerifier verifier, {
+  bool Function(Map<String, Object?> item)? isNonDataItem,
+}) {
   final collections = containers.isNotEmpty
       ? containers.expand(_savedPlaylistCollections).toList(growable: false)
       : _legacyCollectionForResponse(root, rendererNames, verifier);
@@ -620,6 +622,7 @@ bool _isCollectionPage(
     for (final value in collection) {
       final item = _asMap(value);
       if (item == null) return false;
+      if (isNonDataItem?.call(item) ?? false) continue;
       final continuation = _asMap(item['continuationItemRenderer']);
       if (continuation != null) {
         final tokens = <String>{};
@@ -746,6 +749,28 @@ List<_RendererCollection> _legacyRendererCollections(
 
 bool _isVerifiablePlaylistSummary(Map<String, Object?> renderer) {
   return _playlistId(renderer) != null && _playlistTitle(renderer) != null;
+}
+
+/// The authenticated playlist grid includes a "New playlist" tile. It uses
+/// the same renderer as a real playlist, but opens a creation dialog instead
+/// of navigating to a playlist ID. Treat only this explicit UI action as
+/// non-data; an arbitrary missing ID or title must still fail validation.
+bool _isCreatePlaylistControl(Map<String, Object?> item) {
+  for (final name in _savedPlaylistRendererNames) {
+    final renderer = _asMap(item[name]);
+    if (renderer == null || _playlistId(renderer) != null) continue;
+    bool isCreationAction(Object? endpoint) =>
+        _asMap(_asMap(endpoint)?['createPlaylistEndpoint']) != null;
+    if (isCreationAction(renderer['navigationEndpoint'])) return true;
+    final runs = _asMap(renderer['title'])?['runs'];
+    if (runs is List &&
+        runs.any(
+          (run) => isCreationAction(_asMap(run)?['navigationEndpoint']),
+        )) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool _isVerifiablePlaylistEntry(Map<String, Object?> renderer) {

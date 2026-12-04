@@ -53,9 +53,10 @@ final class YouTubeMusicAccountPlaylistGateway
       rethrow;
     }
     if (!collection.isComplete) {
-      throw PlaylistGatewayUnavailableException(
-        'YouTube Music devolvió una lista de playlists incompleta '
-        '(${collection.termination.name}).',
+      throw PlaylistCatalogIncompleteException(
+        termination: collection.termination.name,
+        pagesFetched: collection.pagesFetched,
+        verifiedCount: collection.playlists.length,
       );
     }
     // Shelf renderers frequently omit edit markers even for playlists owned

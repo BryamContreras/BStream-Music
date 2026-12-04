@@ -139,7 +139,16 @@ void main() {
 
         await expectLater(
           gateway.listRemotePlaylists(accountKey: _accountKey),
-          throwsA(isA<PlaylistGatewayUnavailableException>()),
+          throwsA(
+            isA<PlaylistCatalogIncompleteException>()
+                .having(
+                  (error) => error.termination,
+                  'termination',
+                  'pageLimit',
+                )
+                .having((error) => error.pagesFetched, 'pagesFetched', 40)
+                .having((error) => error.verifiedCount, 'verifiedCount', 0),
+          ),
         );
       },
     );

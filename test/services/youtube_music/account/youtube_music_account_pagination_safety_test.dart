@@ -363,6 +363,89 @@ void main() {
     },
   );
 
+  test('saved playlist creation tile is not a library entry', () async {
+    final collection = await _gateway(
+      _Transport([
+        _grid([
+          _newPlaylistTile(),
+          _collectionCard('VLPL-local-account', 'Owned playlist'),
+        ], next: 'next-playlists'),
+        _modern([_collectionCard('VLPL-another', 'Another playlist')]),
+      ]),
+    ).getSavedPlaylists();
+
+    expect(collection.isComplete, isTrue);
+    expect(collection.pagesFetched, 2);
+    expect(collection.playlists.map((playlist) => playlist.playlistId), [
+      'PL-local-account',
+      'PL-another',
+    ]);
+  });
+
+  test('an empty account can contain only the creation tile', () async {
+    final collection = await _gateway(
+      _Transport([
+        _grid([_newPlaylistTile()]),
+      ]),
+    ).getSavedPlaylists();
+
+    expect(collection.isComplete, isTrue);
+    expect(collection.playlists, isEmpty);
+  });
+
+  test('recognizes a creation action attached to the tile title', () async {
+    final collection = await _gateway(
+      _Transport([
+        _grid([
+          {
+            'musicTwoRowItemRenderer': {
+              'title': {
+                'runs': [
+                  {
+                    'text': 'New playlist',
+                    'navigationEndpoint': {'createPlaylistEndpoint': {}},
+                  },
+                ],
+              },
+            },
+          },
+        ]),
+      ]),
+    ).getSavedPlaylists();
+
+    expect(collection.isComplete, isTrue);
+    expect(collection.playlists, isEmpty);
+  });
+
+  test(
+    'an unidentified non-creation card remains an incomplete read',
+    () async {
+      final collection = await _gateway(
+        _Transport([
+          _grid([
+            _collectionCard('VLPL-real', 'Real playlist'),
+            {
+              'musicTwoRowItemRenderer': {
+                'title': {
+                  'runs': [
+                    {'text': 'Missing playlist identity'},
+                  ],
+                },
+                'navigationEndpoint': {'unrecognizedEndpoint': {}},
+              },
+            },
+          ]),
+        ]),
+      ).getSavedPlaylists();
+
+      expect(collection.isComplete, isFalse);
+      expect(
+        collection.termination,
+        RemotePaginationTermination.invalidResponse,
+      );
+    },
+  );
+
   test(
     'saved-playlist and subscription continuations keep their accumulated data',
     () async {
@@ -549,6 +632,21 @@ Map<String, Object?> _grid(List<Object?> items, {String? next}) => {
       },
     },
   ],
+};
+
+Map<String, Object?> _newPlaylistTile() => {
+  'musicTwoRowItemRenderer': {
+    'title': _runs('Nueva playlist'),
+    'navigationEndpoint': {
+      'createPlaylistEndpoint': {
+        'createPlaylistDialog': {
+          'createPlaylistDialogRenderer': {
+            'dialogTitle': _runs('New playlist'),
+          },
+        },
+      },
+    },
+  },
 };
 
 Map<String, Object?> _collectionCard(

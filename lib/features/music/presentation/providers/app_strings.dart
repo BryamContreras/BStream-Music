@@ -256,6 +256,24 @@ class AppStrings {
       choose('Sincronizando playlists…', 'Syncing playlists…');
   String get playlistsSynchronized =>
       choose('Playlists sincronizadas', 'Playlists synchronized');
+  String get playlistSyncNotStarted => choose(
+    'La sincronización todavía no se ha iniciado.',
+    'Synchronization has not started yet.',
+  );
+  String playlistSyncCompleted(int imported, int uploaded) => choose(
+    'Sincronización completada. Importadas de YouTube Music: $imported. '
+        'Enviadas desde BStream: $uploaded.',
+    'Sync completed. Imported from YouTube Music: $imported. '
+        'Uploaded from BStream: $uploaded.',
+  );
+  String playlistSyncPending(int count) => choose(
+    'Quedan $count playlists pendientes de sincronizar. Se volverá a intentar.',
+    '$count playlists are still awaiting synchronization. Will retry.',
+  );
+  String get playlistSyncNoChanges => choose(
+    'Playlists al día. No se encontraron cambios nuevos.',
+    'Playlists are up to date. No new changes found.',
+  );
   String playlistsImported(int count) => choose(
     count == 1
         ? 'Se importó 1 playlist de YouTube Music.'

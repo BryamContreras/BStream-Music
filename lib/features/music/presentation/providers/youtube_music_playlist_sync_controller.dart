@@ -826,12 +826,22 @@ class YouTubeMusicPlaylistSyncController
         _retryTimer = null;
         _retryAttempt = 0;
       }
+      final bootstrapError = result.bootstrapError;
+      if (bootstrapError is PlaylistCatalogIncompleteException) {
+        // Useful on real devices, including release builds. Never print the
+        // response body, account identity, credentials, or request headers.
+        debugPrint(
+          'YouTube Music playlist catalog incomplete: '
+          '${bootstrapError.termination}; pages=${bootstrapError.pagesFetched}; '
+          'verified=${bootstrapError.verifiedCount}.',
+        );
+      }
       final message = bootstrapFailed
           ? strings.choose(
-              'La sincronización terminó parcialmente; YouTube Music no '
-                  'devolvió toda la biblioteca.',
-              'Sync finished partially; YouTube Music did not return the '
-                  'entire library.',
+              'No se pudo completar la sincronización: YouTube Music no '
+                  'devolvió toda la biblioteca. Se volverá a intentar.',
+              'Synchronization could not finish: YouTube Music did not return '
+                  'the entire library. Will retry.',
             )
           : conflictCount > 0
           ? strings.choose(
@@ -839,11 +849,21 @@ class YouTubeMusicPlaylistSyncController
                   'pendiente(s).',
               'Sync completed with $conflictCount unresolved conflict(s).',
             )
-          : result.importedRemoteCount > 0
-          ? strings.playlistsImported(result.importedRemoteCount)
-          : strings.playlistsSynchronized;
+          : deferredCount > 0
+          ? strings.playlistSyncPending(deferredCount)
+          : result.importedRemoteCount > 0 || result.uploadedLocalCount > 0
+          ? strings.playlistSyncCompleted(
+              result.importedRemoteCount,
+              result.uploadedLocalCount,
+            )
+          : values.any(
+              (value) =>
+                  value.disposition == PlaylistSyncDisposition.synchronized,
+            )
+          ? strings.playlistsSynchronized
+          : strings.playlistSyncNoChanges;
       state = YouTubeMusicPlaylistSyncState(
-        phase: bootstrapFailed && result.results.isEmpty
+        phase: bootstrapFailed || deferredCount > 0
             ? YouTubeMusicPlaylistSyncPhase.error
             : YouTubeMusicPlaylistSyncPhase.synchronized,
         message: message,

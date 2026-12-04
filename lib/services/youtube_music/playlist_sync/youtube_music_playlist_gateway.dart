@@ -39,6 +39,21 @@ class PlaylistGatewayUnavailableException implements Exception {
       : 'PlaylistGatewayUnavailableException: $message';
 }
 
+/// Safe, structured diagnostics for an authenticated catalog listing that
+/// could not be verified in full. Contains no account IDs, headers or URLs.
+class PlaylistCatalogIncompleteException
+    extends PlaylistGatewayUnavailableException {
+  const PlaylistCatalogIncompleteException({
+    required this.termination,
+    required this.pagesFetched,
+    required this.verifiedCount,
+  }) : super('The account playlist catalog is incomplete.');
+
+  final String termination;
+  final int pagesFetched;
+  final int verifiedCount;
+}
+
 /// Account/auth implementation boundary for the unofficial YouTube Music API.
 ///
 /// Mutation methods are deliberately one-shot: implementations MUST NOT retry

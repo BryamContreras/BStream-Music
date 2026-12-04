@@ -28,6 +28,18 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+136 — 2026-12-04
+
+### Fixed
+
+- Recognize the authenticated YouTube Music library's new-playlist control
+  instead of treating it as an incomplete playlist record, allowing initial
+  bidirectional playlist synchronization to proceed safely.
+- Keep the latest sync status visible in the account dialog, report verified
+  uploads and imports, and distinguish deferred/incomplete sync from a lack
+  of conflicts.
+- Use Android versionCode 4136 for in-place updates.
+
 ## 1.3.1+135 — 2026-12-04
 
 ### Changed

@@ -563,6 +563,10 @@ void main() {
           1,
     );
 
+    final pending = container.read(youtubeMusicPlaylistSyncControllerProvider);
+    expect(pending.phase, YouTubeMusicPlaylistSyncPhase.error);
+    expect(pending.message, contains('awaiting synchronization'));
+
     await tester.pump(const Duration(milliseconds: 9));
     expect(coordinator.triggers, hasLength(1));
     await tester.pump(const Duration(milliseconds: 1));
@@ -579,6 +583,43 @@ void main() {
     );
     await tester.pump(const Duration(seconds: 1));
     expect(coordinator.triggers, hasLength(2));
+  });
+
+  testWidgets('account dialog shows a failed sync even without conflicts', (
+    tester,
+  ) async {
+    final coordinator = _RecordingSyncCoordinator(
+      (_, _) async => _bootstrapFailureResult(),
+    );
+    final container = _container(
+      store: _MemorySessionStore(value: _credential()),
+      coordinator: coordinator,
+      syncStore: _ConflictStore([]),
+      retryBackoff: const [],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      _accountButtonHost(container, useDefaultFlow: true),
+    );
+    await _pumpUntil(
+      tester,
+      () =>
+          container.read(youtubeMusicPlaylistSyncControllerProvider).phase ==
+          YouTubeMusicPlaylistSyncPhase.error,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home-youtube-music-account')));
+    await tester.pumpAndSettle();
+    final status = find.byKey(const Key('youtube-music-account-sync-status'));
+    expect(status, findsOneWidget);
+    expect(tester.widget<Text>(status).data, contains('could not finish'));
+    await tester.tap(find.byKey(const Key('youtube-music-account-conflicts')));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('no unresolved playlist conflicts'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('could not finish'), findsOneWidget);
   });
 
   testWidgets('bootstrap failures use the bounded retry schedule', (

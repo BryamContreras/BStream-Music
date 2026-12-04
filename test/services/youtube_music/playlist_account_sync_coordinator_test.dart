@@ -83,6 +83,7 @@ void main() {
 
       expect(first.linkedLocalCount, 1);
       expect(first.importedRemoteCount, 1);
+      expect(first.uploadedLocalCount, 1);
       expect(gateway.createCount, 1);
       expect(gateway.createdPrivacy, 'PRIVATE');
       final bindings = await store.listBindings(accountKey: 'account');
@@ -101,6 +102,7 @@ void main() {
       final second = await coordinator.syncAll('account');
       expect(second.linkedLocalCount, 0);
       expect(second.importedRemoteCount, 0);
+      expect(second.uploadedLocalCount, 0);
       expect(gateway.createCount, 1);
     },
   );
