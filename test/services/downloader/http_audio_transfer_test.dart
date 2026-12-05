@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:bstream_music/services/downloader/http_audio_transfer.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +64,44 @@ void main() {
     expect(progress.last.transferredBytes, payload.length);
     expect(progress.last.fraction, 1);
   });
+
+  test(
+    'coalesces a large continuous transfer and reports its final bytes',
+    () async {
+      final payload = Uint8List(40 * 1024 * 1024)
+        ..setRange(0, 4, [0x66, 0x4c, 0x61, 0x43]);
+      var requests = 0;
+      final server = await _startServer((request) async {
+        requests++;
+        expect(request.headers.value(HttpHeaders.rangeHeader), isNull);
+        request.response
+          ..statusCode = HttpStatus.ok
+          ..contentLength = payload.length
+          ..headers.contentType = ContentType('audio', 'flac')
+          ..headers.set(HttpHeaders.etagHeader, '"large"')
+          ..add(payload);
+        await request.response.close();
+      });
+      addTearDown(server.close);
+      final progress = <HttpAudioTransferProgress>[];
+      final clock = Stopwatch()..start();
+      final result = await HttpAudioTransfer().download(
+        uri: server.uri,
+        destination: destination,
+        expectedContentLength: payload.length,
+        onProgress: progress.add,
+      );
+      expect(result.length, payload.length);
+      expect(requests, 1);
+      expect(progress.first.transferredBytes, 0);
+      expect(progress.last.transferredBytes, payload.length);
+      expect(
+        progress.length,
+        lessThanOrEqualTo(clock.elapsedMilliseconds ~/ 125 + 5),
+      );
+      expect(await destination.readAsBytes(), payload);
+    },
+  );
 
   test('downloads URL-ranged media in bounded sequential chunks', () async {
     final payload = <int>[

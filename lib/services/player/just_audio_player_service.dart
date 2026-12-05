@@ -46,12 +46,10 @@ class JustAudioPlayerService
       // This is independent from InnerTube's 3 MiB URL-validity probe.
       minBufferDuration: Duration(seconds: 6),
       maxBufferDuration: Duration(seconds: 24),
-      // The RMS processor needs 4.5 seconds of causal lookahead to preserve a
-      // musical pause bit-for-bit while still removing an actually long gap
-      // down to its 150/250 ms margins. Starting with less can starve
-      // AudioTrack when a CDN delivers close to real time.
-      bufferForPlaybackDuration: Duration(seconds: 5),
-      bufferForPlaybackAfterRebufferDuration: Duration(seconds: 5),
+      // Start ordinary playback sooner. The Android load control keeps the
+      // five-second causal lookahead only while skip-silence is enabled.
+      bufferForPlaybackDuration: Duration(seconds: 2),
+      bufferForPlaybackAfterRebufferDuration: Duration(seconds: 3),
       prioritizeTimeOverSizeThresholds: true,
       backBufferDuration: Duration(seconds: 1),
     ),

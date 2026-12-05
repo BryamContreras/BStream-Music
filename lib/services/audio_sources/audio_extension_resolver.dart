@@ -74,21 +74,18 @@ class AudioExtensionResolver {
   static const _totalDownloadLookupTimeout = Duration(seconds: 90);
   static const _manifestTtl = Duration(minutes: 10);
   static const _verifiedStreamTtl = Duration(minutes: 1);
+  static const _maximumVerifiedStreams = 12;
   static const _maximumMatchingCandidates = 5;
 
   final BoundedAudioHttpTransport _transport;
   final DateTime Function() _now;
   final _manifests = <Uri, ({_Manifest manifest, DateTime expiresAt})>{};
   final _pendingManifests = <Uri, Future<_Manifest>>{};
-  ({
-    Uri manifestUri,
-    String extensionId,
-    String trackId,
-    Duration duration,
-    AudioStreamResolution resolution,
-    DateTime expiresAt,
-  })?
-  _lastVerifiedStream;
+  final _verifiedStreams =
+      <
+        (Uri, String, AudioExtensionProtocol, String, Duration),
+        ({AudioStreamResolution resolution, DateTime expiresAt})
+      >{};
   bool _disposed = false;
 
   Future<AudioExtension> load(String url) async {
@@ -252,7 +249,6 @@ class AudioExtensionResolver {
     final totalElapsed = Stopwatch()..start();
     bool stillSelected() => !_disposed && (shouldContinue?.call() ?? true);
     AudioStreamResolution? best;
-    AudioExtension? bestExtension;
 
     final ordered = preferredManifestUri == null
         ? extensions
@@ -290,18 +286,24 @@ class AudioExtensionResolver {
           }
         }
 
-        // Streaming and downloads share this resolver. Reuse a recent FLAC
-        // probe only for the same recording and an eligible download source.
-        final verified = _lastVerifiedStream;
+        // Reuse the recent verified entity in either direction, including
+        // when a queued download/player request has resolved another song.
+        // Source eligibility and the fresh-manifest checks above still apply.
+        final key = (
+          extension.manifestUri,
+          extension.id,
+          extension.protocol,
+          track.id,
+          duration,
+        );
+        final now = _now();
+        _verifiedStreams.removeWhere(
+          (_, value) => !now.isBefore(value.expiresAt),
+        );
+        if (!allowCached) _verifiedStreams.remove(key);
+        final verified = _verifiedStreams[key];
         final AudioStreamResolution? resolution;
-        if (forDownload &&
-            allowCached &&
-            verified != null &&
-            verified.manifestUri == extension.manifestUri &&
-            verified.extensionId == extension.id &&
-            verified.trackId == track.id &&
-            verified.duration == duration &&
-            _now().isBefore(verified.expiresAt)) {
+        if (allowCached && track.id.isNotEmpty && verified != null) {
           resolution = verified.resolution;
         } else if (manifest == null) {
           resolution = await _findMonochrome(
@@ -311,7 +313,6 @@ class AudioExtensionResolver {
             current: current,
             timeout: timeRemaining,
             probeTimeout: mediaProbeTimeout,
-            forDownload: forDownload,
           );
         } else {
           resolution = await _findRecording(
@@ -325,14 +326,22 @@ class AudioExtensionResolver {
         }
         if (!stillSelected()) return null;
         if (resolution == null) continue;
+        if (track.id.isNotEmpty && (!allowCached || verified == null)) {
+          _verifiedStreams.remove(key);
+          _verifiedStreams[key] = (
+            resolution: resolution,
+            expiresAt: _now().add(_verifiedStreamTtl),
+          );
+          while (_verifiedStreams.length > _maximumVerifiedStreams) {
+            _verifiedStreams.remove(_verifiedStreams.keys.first);
+          }
+        }
         if (_betterFlac(resolution, best)) {
           best = resolution;
-          bestExtension = extension;
         }
         if (extension.manifestUri == preferredManifestUri ||
             _maximumFlacQuality(resolution)) {
           best = resolution;
-          bestExtension = extension;
           break;
         }
       } on Exception {
@@ -341,19 +350,6 @@ class AudioExtensionResolver {
       }
     }
     if (!stillSelected()) return null;
-    if (best != null &&
-        bestExtension != null &&
-        !forDownload &&
-        track.id.isNotEmpty) {
-      _lastVerifiedStream = (
-        manifestUri: bestExtension.manifestUri,
-        extensionId: bestExtension.id,
-        trackId: track.id,
-        duration: duration,
-        resolution: best,
-        expiresAt: _now().add(_verifiedStreamTtl),
-      );
-    }
     return best;
   }
 
@@ -536,7 +532,6 @@ class AudioExtensionResolver {
     required bool Function() current,
     required Duration Function() timeout,
     required Duration probeTimeout,
-    required bool forDownload,
   }) async {
     final attempted = <String>{};
     AudioStreamResolution? best;
@@ -569,9 +564,9 @@ class AudioExtensionResolver {
             timeout: _limitTimeout(timeout(), probeTimeout),
             shouldContinue: current,
             // Monochrome can send range headers promptly and stall before the
-            // first bytes. Probe the same GET used by the full download, then
-            // close it as soon as STREAMINFO has arrived.
-            requestRange: !forDownload,
+            // first bytes. Probe the same GET used for playback and downloads,
+            // then close it as soon as STREAMINFO has arrived.
+            requestRange: false,
           );
           if (audio != null && _betterFlac(audio, best)) {
             best = audio;
@@ -663,7 +658,7 @@ class AudioExtensionResolver {
     );
     // Some origins implement a regular GET but reject or stall ranged GETs.
     // Keep a bounded portion of the same deadline for a regular-prefix probe.
-    final rangeBudget = _limitTimeout(timeout, const Duration(seconds: 8));
+    final rangeBudget = _limitTimeout(timeout, const Duration(seconds: 3));
     ({Uri uri, BoundedAudioHttpResponse response, Map<String, String> headers})?
     result;
     try {
@@ -828,7 +823,7 @@ class AudioExtensionResolver {
     _disposed = true;
     _manifests.clear();
     _pendingManifests.clear();
-    _lastVerifiedStream = null;
+    _verifiedStreams.clear();
     await _transport.close();
   }
 }

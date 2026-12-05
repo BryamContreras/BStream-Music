@@ -92,10 +92,8 @@ void main() {
         }
         final result = await download;
         final range = transfer.firstRangePlan;
-        expect(range?.totalBytes, _flacLength);
+        expect(range, isNull);
         expect(transfer.expectedLength, _flacLength);
-        expect(range?.maximumChunkBytes, 4 * 1024 * 1024);
-        expect(range?.transport, HttpAudioRangeTransport.header);
         expect(transfer.requests, ['https://addon.example/song.flac']);
         expect(result.fileName, 'Song-flac-16-44100-5f54e2dc321c.flac');
         expect(
@@ -201,7 +199,7 @@ void main() {
   }
 
   test(
-    'retries FLAC without fixed blocks if the server rejects its range',
+    'downloads FLAC in one request even when fixed blocks are rejected',
     () async {
       final transfer = _UpgradeRecordingTransfer()..rejectFixedRange = true;
       final fixture = await _upgradeFixture(
@@ -217,11 +215,8 @@ void main() {
         ),
       );
 
-      expect(transfer.firstRangePlan, isNotNull);
-      expect(transfer.requests, [
-        _flacUpgrade.streamUrl,
-        _flacUpgrade.streamUrl,
-      ]);
+      expect(transfer.firstRangePlan, isNull);
+      expect(transfer.requests, [_flacUpgrade.streamUrl]);
       expect(result.fileName, 'Song-flac-16-44100-5f54e2dc321c.flac');
     },
   );

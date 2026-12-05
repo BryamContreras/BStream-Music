@@ -52,7 +52,6 @@ final class InnerTubeDownloadService
 
   static const Uuid _uuid = Uuid();
   static const int _maximumCdnChunkBytes = 8 * 1024 * 1024;
-  static const int _maximumLosslessChunkBytes = 4 * 1024 * 1024;
   static const Duration _cancelledTaskRetention = Duration(minutes: 5);
 
   final InnerTubePlaybackService playback;
@@ -455,57 +454,32 @@ final class InnerTubeDownloadService
         source.rangedContentLength ??
         currentSource.contentLength ??
         currentSource.rangedContentLength;
-    Future<HttpAudioTransferResult> transfer(HttpAudioRangePlan? plan) =>
-        _transfer.download(
-          uri: Uri.parse(currentSource.streamUrl),
-          destination: destination,
-          headers: currentSource.httpHeaders ?? const {},
-          rangePlan: plan,
-          expectedContentLength: getExpectedLength(),
-          isCancelled: () => _disposed || _isTaskCancelled(taskId),
-          cancellationEvents: _cancellationFor(taskId),
-          onProgress: (progress) {
-            if (_disposed || _isTaskCancelled(taskId)) return;
-            _emit(
-              DownloadProgress(
-                taskId: taskId,
-                url: url,
-                status: DownloadProgressStatus.running,
-                progress: progress.fraction,
-                message: progress.attempt > 1
-                    ? 'Continuando $providerName'
-                    : providerName,
-              ),
-            );
-          },
+    Future<HttpAudioTransferResult> transferSource() => _transfer.download(
+      uri: Uri.parse(currentSource.streamUrl),
+      destination: destination,
+      headers: currentSource.httpHeaders ?? const {},
+      expectedContentLength: getExpectedLength(),
+      isCancelled: () => _disposed || _isTaskCancelled(taskId),
+      cancellationEvents: _cancellationFor(taskId),
+      onProgress: (progress) {
+        if (_disposed || _isTaskCancelled(taskId)) return;
+        _emit(
+          DownloadProgress(
+            taskId: taskId,
+            url: url,
+            status: DownloadProgressStatus.running,
+            progress: progress.fraction,
+            message: progress.attempt > 1
+                ? 'Continuando $providerName'
+                : providerName,
+          ),
         );
+      },
+    );
 
-    Future<HttpAudioTransferResult> transferSource() async {
-      final contentLength = currentSource.rangedContentLength;
-      final rangePlan =
-          extension &&
-              contentLength != null &&
-              contentLength > _maximumLosslessChunkBytes
-          ? HttpAudioRangePlan(
-              totalBytes: contentLength,
-              maximumChunkBytes: _maximumLosslessChunkBytes,
-              transport: HttpAudioRangeTransport.header,
-            )
-          : null;
-      try {
-        return await transfer(rangePlan);
-      } on HttpAudioTransferException catch (error) {
-        if (rangePlan == null ||
-            (error.kind != HttpAudioTransferFailureKind.invalidRange &&
-                error.statusCode != HttpStatus.requestedRangeNotSatisfiable)) {
-          rethrow;
-        }
-        _ensureTaskActive(taskId);
-        // Some CDNs reject bounded blocks but accept an ordinary or
-        // open-ended GET. Existing bytes still require validation.
-        return transfer(null);
-      }
-    }
+    // External FLAC URLs are ordinary media entities. A continuous GET avoids
+    // repeating response setup and discarding unvalidated 4 MiB blocks. The
+    // transfer still uses a validated open-ended Range after an interruption.
 
     HttpAudioTransferResult result;
     try {

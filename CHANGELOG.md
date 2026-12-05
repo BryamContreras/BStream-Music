@@ -28,6 +28,22 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+138 — 2026-12-04
+
+### Improved
+
+- Download external FLAC entities with a continuous HTTP transfer rather than
+  mandatory 4 MiB requests; retain validated range resumption, duration and
+  precision checks, retry budgets, and atomic file publication.
+- Batch disk writes and limit intermediate download progress events to eight
+  per second, while reporting first bytes, retries and completion promptly.
+- Reuse recent verified FLAC sources across streaming and downloads, prefer
+  regular prefix probes for Monochrome-compatible extensions and shorten the
+  fallback window for other stalled range probes.
+- Reduce ordinary Android playback/rebuffer startup targets to two/three
+  seconds, keeping the existing five-second lookahead for skip-silence.
+- Use Android versionCode 4138 for in-place updates.
+
 ## 1.3.1+137 — 2026-12-04
 
 ### Fixed

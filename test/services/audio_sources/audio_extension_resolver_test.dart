@@ -235,6 +235,52 @@ void main() {
     },
   );
 
+  test(
+    'quickly falls back when a generic extension rejects range probes',
+    () async {
+      final transport = _Transport((request) {
+        switch (request.uri.path) {
+          case '/manifest.json':
+            return _json({
+              ..._manifest,
+              'resources': ['search'],
+            });
+          case '/search':
+            return _json({
+              'tracks': [_song('same', media: 'audio')],
+            });
+          case '/audio':
+            if (request.headers['Range'] != null) {
+              expect(
+                request.timeout,
+                lessThanOrEqualTo(const Duration(seconds: 3)),
+              );
+              return _response(416);
+            }
+            return BoundedAudioHttpResponse(
+              statusCode: 200,
+              body: _flac(bitDepth: 24, sampleRate: 96000).body,
+              headers: const {'content-length': '45000000'},
+            );
+          default:
+            throw StateError('Unexpected request ${request.uri}');
+        }
+      });
+      final resolver = AudioExtensionResolver(transport: transport);
+      addTearDown(resolver.dispose);
+      final extension = await resolver.load('https://addon.example');
+      final audio = await resolver.findUpgrade(_track, extensions: [extension]);
+      expect(audio?.bitDepth, 24);
+      expect(audio?.contentLength, 45000000);
+      expect(
+        transport.requests
+            .where((r) => r.uri.path == '/audio')
+            .map((r) => r.headers['Range']),
+        ['bytes=0-41', null],
+      );
+    },
+  );
+
   test('falls back to advertised CD FLAC when Hi-Res is unavailable', () async {
     final transport = _Transport((request) {
       final quality = request.uri.queryParameters['quality'];
@@ -308,6 +354,14 @@ void main() {
         preferredManifestUri: cd.manifestUri,
       );
       expect(preferred?.streamUrl, 'https://cdn.example/cd');
+      expect(transport.requests, isEmpty);
+      final refreshed = await resolver.findUpgrade(
+        _track,
+        extensions: extensions,
+        preferredManifestUri: cd.manifestUri,
+        allowCached: false,
+      );
+      expect(refreshed?.streamUrl, 'https://cdn.example/cd');
       expect(transport.requests.map((request) => request.uri.path), [
         '/search',
         '/cd',
@@ -637,12 +691,7 @@ void main() {
           case ('tracks.monochrome.st', '/track/$recordingId'):
             expect(request.maximumBytes, 42);
             expect(request.readPrefix, isTrue);
-            final range = request.headers['Range'];
-            if (range != null) {
-              expect(range, 'bytes=0-41');
-              expect(request.timeout, greaterThan(const Duration(seconds: 6)));
-              return _flac(bitDepth: 24, sampleRate: 96000);
-            }
+            expect(request.headers['Range'], isNull);
             expect(request.timeout, greaterThan(const Duration(seconds: 8)));
             return BoundedAudioHttpResponse(
               statusCode: 200,
@@ -705,14 +754,12 @@ void main() {
         '/bitchord/sources.json',
         '/search/tracks',
         '/track/$recordingId',
-        '/search/tracks',
-        '/track/$recordingId',
       ]);
     },
   );
 
   test(
-    'retries transient Monochrome search and probes a regular GET when needed',
+    'retries transient Monochrome search and probes a regular GET directly',
     () async {
       var searchAttempts = 0;
       final transport = _Transport((request) {
@@ -733,7 +780,7 @@ void main() {
         }
         expect(request.uri.path, '/track/123');
         expect(request.readPrefix, isTrue);
-        if (request.headers['Range'] != null) return _response(416);
+        expect(request.headers['Range'], isNull);
         return BoundedAudioHttpResponse(
           statusCode: 200,
           body: _flac(bitDepth: 24, sampleRate: 48000).body,
@@ -752,7 +799,6 @@ void main() {
       expect(transport.requests.map((request) => request.uri.path), [
         '/search/tracks',
         '/search/tracks',
-        '/track/123',
         '/track/123',
       ]);
     },
@@ -795,6 +841,60 @@ void main() {
       );
       expect(refreshed?.bitDepth, 24);
       expect(refreshed?.formatId, isNot(first?.formatId));
+    },
+  );
+
+  test(
+    'retains recent verified tracks independently and expires them',
+    () async {
+      var now = DateTime.utc(2026, 12, 4);
+      var probes = 0;
+      final transport = _Transport((request) {
+        switch (request.uri.path) {
+          case '/manifest.json':
+            return _json({
+              ..._manifest,
+              'resources': ['search'],
+            });
+          case '/search':
+            return _json({
+              'tracks': [_song('same', media: 'audio')],
+            });
+          case '/audio':
+            probes++;
+            return _flac(bitDepth: 24, sampleRate: 96000);
+          default:
+            throw StateError('Unexpected request ${request.uri}');
+        }
+      });
+      final resolver = AudioExtensionResolver(
+        transport: transport,
+        now: () => now,
+      );
+      addTearDown(resolver.dispose);
+      final extension = await resolver.load('https://addon.example');
+      final extensions = [extension];
+      final first = await resolver.findUpgrade(_track, extensions: extensions);
+      await resolver.findUpgrade(
+        _track.copyWith(id: 'other'),
+        extensions: extensions,
+      );
+      expect(probes, 2);
+      expect(
+        await resolver.findUpgrade(
+          _track,
+          extensions: extensions,
+          forDownload: true,
+        ),
+        same(first),
+      );
+      expect(probes, 2);
+      now = now.add(const Duration(minutes: 1));
+      expect(
+        await resolver.findUpgrade(_track, extensions: extensions),
+        isNot(same(first)),
+      );
+      expect(probes, 3);
     },
   );
 

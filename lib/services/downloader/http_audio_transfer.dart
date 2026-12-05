@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
@@ -24,9 +25,8 @@ enum HttpAudioRangeTransport { header, queryParameter }
 
 /// Splits one logical media entity into bounded sequential requests.
 ///
-/// Some media CDNs intentionally pace an unbounded response near playback
-/// speed. Bounded ranges preserve the exact bytes while allowing the CDN to
-/// serve downloads at the available network throughput.
+/// Use only for media sources that explicitly need bounded requests. Ordinary
+/// HTTP entities should use a continuous GET with validated Range resumption.
 final class HttpAudioRangePlan {
   const HttpAudioRangePlan({
     required this.totalBytes,
@@ -701,6 +701,14 @@ class _HttpAudioTransferRun {
     final sniffPayload = plan.startingBytes == 0;
     final pendingChunks = <List<int>>[];
     final prefix = <int>[];
+    // Bound memory and combine small socket reads before crossing the file I/O
+    // boundary. Persist the first bytes immediately for cancellation/resume.
+    final buffered = BytesBuilder(copy: false);
+    final writeClock = Stopwatch()..start();
+    final progressClock = Stopwatch()..start();
+    int? lastReportedBytes;
+    const writeBatchBytes = 256 * 1024;
+    const progressInterval = Duration(milliseconds: 125);
 
     Future<void> openOutput() async {
       if (output != null) {
@@ -724,26 +732,53 @@ class _HttpAudioTransferRun {
       );
     }
 
-    Future<void> writeChunk(List<int> chunk) async {
-      await output!.writeFrom(chunk);
-      if (!validatorCommitted) {
-        await _commitValidatorForPartial(validator);
-        validatorCommitted = true;
-        _restartRequired = false;
-      }
-      writtenBytes += chunk.length;
-      if (validator != null) {
-        _confirmedBytes = math.max(
-          _confirmedBytes,
-          plan.startingBytes + writtenBytes,
-        );
+    void reportWritten({bool force = false}) {
+      final total = plan.startingBytes + writtenBytes;
+      if (lastReportedBytes == total ||
+          (!force && progressClock.elapsed < progressInterval)) {
+        return;
       }
       _reportProgress(
-        transferredBytes: plan.startingBytes + writtenBytes,
+        transferredBytes: total,
         totalBytes: plan.totalBytes,
         attempt: attempt,
         resumed: _resumed,
       );
+      lastReportedBytes = total;
+      progressClock.reset();
+    }
+
+    Future<void> flushBuffered({bool forceProgress = false}) async {
+      if (buffered.isNotEmpty) {
+        final chunk = buffered.takeBytes();
+        await output!.writeFrom(chunk);
+        final firstWrite = !validatorCommitted;
+        if (firstWrite) {
+          await _commitValidatorForPartial(validator);
+          validatorCommitted = true;
+          _restartRequired = false;
+        }
+        writtenBytes += chunk.length;
+        if (validator != null) {
+          _confirmedBytes = math.max(
+            _confirmedBytes,
+            plan.startingBytes + writtenBytes,
+          );
+        }
+        writeClock.reset();
+        reportWritten(force: firstWrite || forceProgress);
+      } else if (forceProgress && writtenBytes > 0) {
+        reportWritten(force: true);
+      }
+    }
+
+    Future<void> writeChunk(List<int> chunk) async {
+      buffered.add(chunk);
+      if (!validatorCommitted ||
+          buffered.length >= writeBatchBytes ||
+          writeClock.elapsed >= progressInterval) {
+        await flushBuffered();
+      }
     }
 
     if (!sniffPayload) {
@@ -831,10 +866,21 @@ class _HttpAudioTransferRun {
         }
       }
 
+      await flushBuffered(forceProgress: true);
       await output!.flush();
       await output!.close();
       outputClosed = true;
       return receivedBytes;
+    } catch (error) {
+      // Preserve bytes already received on a transient network interruption.
+      // Never append buffered bytes from a rejected response or after cancel.
+      if (!_hasTerminalFailure &&
+          output != null &&
+          buffered.isNotEmpty &&
+          _asRetryableFailure(error) != null) {
+        await flushBuffered(forceProgress: true);
+      }
+      rethrow;
     } finally {
       if (output != null && !outputClosed) {
         await output!.close();
