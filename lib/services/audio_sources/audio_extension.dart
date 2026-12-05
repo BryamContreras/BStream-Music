@@ -1,4 +1,10 @@
-enum AudioExtensionProtocol { bitChord, monochrome }
+enum AudioExtensionProtocol {
+  bitChord,
+  monochrome,
+  pencariMusic,
+  internetArchive,
+  wiochordLossless,
+}
 
 /// A user-configured HTTP audio source.
 class AudioExtension {
@@ -9,6 +15,7 @@ class AudioExtension {
     this.protocol = AudioExtensionProtocol.bitChord,
     this.enabled = true,
     this.allowDownloads = true,
+    this.memberUris = const [],
   });
 
   final String id;
@@ -18,15 +25,23 @@ class AudioExtension {
   final bool enabled;
   final bool allowDownloads;
 
-  AudioExtension copyWith({bool? enabled, bool? allowDownloads}) =>
-      AudioExtension(
-        id: id,
-        name: name,
-        manifestUri: manifestUri,
-        protocol: protocol,
-        enabled: enabled ?? this.enabled,
-        allowDownloads: allowDownloads ?? this.allowDownloads,
-      );
+  /// An aggregate is an ordering of installed sources, not another HTTP host.
+  final List<Uri> memberUris;
+
+  AudioExtension copyWith({
+    bool? enabled,
+    bool? allowDownloads,
+    Uri? manifestUri,
+    List<Uri>? memberUris,
+  }) => AudioExtension(
+    id: id,
+    name: name,
+    manifestUri: manifestUri ?? this.manifestUri,
+    protocol: protocol,
+    enabled: enabled ?? this.enabled,
+    allowDownloads: allowDownloads ?? this.allowDownloads,
+    memberUris: memberUris ?? this.memberUris,
+  );
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -35,6 +50,8 @@ class AudioExtension {
     if (protocol != AudioExtensionProtocol.bitChord) 'protocol': protocol.name,
     'enabled': enabled,
     'allowDownloads': allowDownloads,
+    if (memberUris.isNotEmpty)
+      'memberUris': memberUris.map((uri) => uri.toString()).toList(),
   };
 
   static AudioExtension? fromJson(Object? value) {
@@ -45,9 +62,28 @@ class AudioExtension {
     final protocol = switch (value['protocol']) {
       null || 'bitChord' => AudioExtensionProtocol.bitChord,
       'monochrome' => AudioExtensionProtocol.monochrome,
+      'pencariMusic' => AudioExtensionProtocol.pencariMusic,
+      'internetArchive' => AudioExtensionProtocol.internetArchive,
+      'wiochordLossless' => AudioExtensionProtocol.wiochordLossless,
       _ => null,
     };
     if (id == null || name == null || uri == null || protocol == null) {
+      return null;
+    }
+    final rawMembers = value['memberUris'];
+    final members =
+        protocol == AudioExtensionProtocol.wiochordLossless &&
+            rawMembers is List
+        ? rawMembers
+              .take(8)
+              .map(audioExtensionHttpsUri)
+              .whereType<Uri>()
+              .where((member) => member != uri)
+              .toSet()
+              .toList()
+        : <Uri>[];
+    if (protocol == AudioExtensionProtocol.wiochordLossless &&
+        members.isEmpty) {
       return null;
     }
     return AudioExtension(
@@ -57,8 +93,20 @@ class AudioExtension {
       protocol: protocol,
       enabled: value['enabled'] != false,
       allowDownloads: value['allowDownloads'] != false,
+      memberUris: List.unmodifiable(members),
     );
   }
+}
+
+/// Native HTTP catalog endpoints append path segments, so a trailing slash
+/// does not represent a separate source. BitChord manifest paths and saved
+/// source preferences keep their existing exact identity.
+Uri nativeAudioEndpointKey(Uri uri) {
+  final segments = uri.pathSegments.toList();
+  while (segments.isNotEmpty && segments.last.isEmpty) {
+    segments.removeLast();
+  }
+  return uri.replace(pathSegments: segments);
 }
 
 String? audioExtensionText(Object? value, {int maximumLength = 1024}) {

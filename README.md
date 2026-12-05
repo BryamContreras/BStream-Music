@@ -8,7 +8,7 @@
 
 BStream Music is a cross-platform music player and library manager built with Flutter. It lets you search for music, play and download tracks, organize a local library, and manage playlists on Android, iOS, Windows, Linux, and macOS.
 
-Current version: **1.3.1+138**.
+Current version: **1.3.1+139**.
 
 > The repository does not store media content. YouTube search, playback, and
 > downloads use BStream's self-contained Dart InnerTube pipeline. Supported
@@ -358,10 +358,17 @@ upgrade accepts a runtime difference of up to three seconds during recording
 matching and decoded playback. HTTP add-ons with missing catalog durations
 can supply a measurable FLAC stream. BStream also accepts the
 `/stream?id=…` route used by older bridges.
-The manifest can restrict the source to streaming. BStream can import compatible
-HTTP sources from the [WioLand catalog](https://github.com/Wiojelt/WioLand/tree/main/bitchord)
-using its published source descriptors. Monochrome can use its direct audio
-API or a [compatible HTTP bridge](https://github.com/acedreamer/bitchord-monochrome-addon#-api-specification).
+The manifest can restrict the source to streaming. BStream imports all four
+modules in the [WioLand catalog](https://github.com/Wiojelt/WioLand/tree/main/bitchord)
+using native adapters for its published source descriptors: Wiochord Lossless
+(a group of the enabled members), Dial Monochrome, PencariMusic and Internet
+Archive. Re-add the catalog URL to import newly supported modules without
+overwriting existing source preferences. The group compares verified FLAC
+renditions, skips disabled members, and never downloads the remote JavaScript
+modules. Internet Archive selects matching unrestricted audio files from item
+metadata rather than assuming that the first file contains the requested song.
+Monochrome can also use its direct audio API or a
+[compatible HTTP bridge](https://github.com/acedreamer/bitchord-monochrome-addon#-api-specification).
 [Mornye bundles](https://mornye.com/docs) use a separate JavaScript runtime
 and require an HTTP bridge to be used as BStream sources.
 

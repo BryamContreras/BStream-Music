@@ -45,8 +45,22 @@ class AudioSourcePreference {
     required bool forDownload,
   }) {
     if (isJioSaavnOnly) return const [];
-    final eligible = installed.where(
-      (source) => source.enabled && (!forDownload || source.allowDownloads),
+    final enabled = installed
+        .where(
+          (source) => source.enabled && (!forDownload || source.allowDownloads),
+        )
+        .toList(growable: false);
+    final physicalUris = enabled
+        .where(
+          (source) =>
+              source.protocol != AudioExtensionProtocol.wiochordLossless,
+        )
+        .map((source) => source.manifestUri)
+        .toSet();
+    final eligible = enabled.where(
+      (source) =>
+          source.protocol != AudioExtensionProtocol.wiochordLossless ||
+          source.memberUris.any(physicalUris.contains),
     );
     if (preferredExtensionUri == null) return eligible.toList(growable: false);
     return [

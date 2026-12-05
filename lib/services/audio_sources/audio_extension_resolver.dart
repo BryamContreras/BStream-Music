@@ -14,6 +14,7 @@ import 'audio_source_policy.dart';
 import 'bounded_audio_http_transport.dart';
 import 'flac_stream_info.dart';
 import 'monochrome_audio_source.dart';
+import 'wio_land_audio_sources.dart';
 
 enum AudioExtensionError {
   invalidUrl,
@@ -111,6 +112,24 @@ class AudioExtensionResolver {
         protocol: AudioExtensionProtocol.monochrome,
       );
     }
+    if (uri.origin == 'https://archive.org' && (path.isEmpty || path == '/')) {
+      return AudioExtension(
+        id: 'archive-flac',
+        name: 'Internet Archive FLAC',
+        manifestUri: uri.replace(path: ''),
+        protocol: AudioExtensionProtocol.internetArchive,
+      );
+    }
+    if (PencariMusicAudioSource.isServiceUri(uri) &&
+        uri.pathSegments.where((segment) => segment.isNotEmpty).lastOrNull ==
+            'music') {
+      return AudioExtension(
+        id: 'pencarimusic',
+        name: 'PencariMusic Hi-Res 24-bit',
+        manifestUri: uri,
+        protocol: AudioExtensionProtocol.pencariMusic,
+      );
+    }
     if (const [
       '.sflx',
       '.spotiflac-ext',
@@ -182,6 +201,8 @@ class AudioExtensionResolver {
       );
     }
     final urls = <Uri, AudioExtension?>{};
+    String? aggregateId;
+    String? aggregateName;
     for (final descriptor in descriptors.whereType<Map>()) {
       final id = audioExtensionText(descriptor['id'], maximumLength: 128);
       final uri = audioExtensionHttpsUri(descriptor['url']);
@@ -200,6 +221,26 @@ class AudioExtensionResolver {
             manifestUri: uri,
             protocol: AudioExtensionProtocol.monochrome,
           );
+        case 'pencarimusic':
+          urls[uri] = AudioExtension(
+            id: id,
+            name: audioExtensionText(descriptor['name']) ?? 'PencariMusic',
+            manifestUri: uri,
+            protocol: AudioExtensionProtocol.pencariMusic,
+          );
+        case 'archive':
+          urls[uri] = AudioExtension(
+            id: id,
+            name:
+                audioExtensionText(descriptor['name']) ??
+                'Internet Archive FLAC',
+            manifestUri: uri,
+            protocol: AudioExtensionProtocol.internetArchive,
+          );
+        case 'wiochord-lossless':
+          aggregateId = id;
+          aggregateName =
+              audioExtensionText(descriptor['name']) ?? 'Wiochord Lossless';
       }
     }
     final extensions = <Uri, AudioExtension>{};
@@ -224,7 +265,31 @@ class AudioExtensionResolver {
         AudioExtensionError.noAvailableSources,
       );
     }
-    return extensions.values.toList(growable: false);
+    // The composite module shares Monochrome's URL. Give it the catalog's
+    // distinct identity and reference the installed physical sources instead
+    // of querying the same backend as two independent services.
+    final members = extensions.values
+        .where(
+          (extension) => const {
+            AudioExtensionProtocol.monochrome,
+            AudioExtensionProtocol.pencariMusic,
+            AudioExtensionProtocol.internetArchive,
+          }.contains(extension.protocol),
+        )
+        .map((extension) => extension.manifestUri)
+        .toList();
+    return [
+      if (aggregateId != null && members.isNotEmpty)
+        AudioExtension(
+          id: aggregateId,
+          name: aggregateName!,
+          manifestUri: catalog.uri,
+          protocol: AudioExtensionProtocol.wiochordLossless,
+          memberUris: List.unmodifiable(members),
+          allowDownloads: catalog.allowDownloads,
+        ),
+      ...extensions.values,
+    ];
   }
 
   Future<AudioStreamResolution?> findUpgrade(
@@ -250,32 +315,63 @@ class AudioExtensionResolver {
     bool stillSelected() => !_disposed && (shouldContinue?.call() ?? true);
     AudioStreamResolution? best;
 
-    final ordered = preferredManifestUri == null
-        ? extensions
-        : [
-            ...extensions.where(
-              (source) => source.manifestUri == preferredManifestUri,
-            ),
-            ...extensions.where(
-              (source) => source.manifestUri != preferredManifestUri,
-            ),
-          ];
-    for (final extension in ordered) {
+    final eligible = extensions
+        .where(
+          (extension) =>
+              extension.enabled && (!forDownload || extension.allowDownloads),
+        )
+        .toList();
+    final group = eligible
+        .where(
+          (extension) =>
+              extension.manifestUri == preferredManifestUri &&
+              extension.protocol == AudioExtensionProtocol.wiochordLossless,
+        )
+        .firstOrNull;
+    final preferredUris = group == null
+        ? {?preferredManifestUri}
+        : group.memberUris.toSet();
+    final concrete = <Uri, AudioExtension>{
+      for (final extension in eligible)
+        if (extension.protocol != AudioExtensionProtocol.wiochordLossless)
+          extension.manifestUri: extension,
+    };
+    final ordered = [
+      for (final uri in preferredUris)
+        if (concrete[uri] case final AudioExtension extension) extension,
+      ...concrete.values.where(
+        (extension) => !preferredUris.contains(extension.manifestUri),
+      ),
+    ];
+    for (var index = 0; index < ordered.length; index++) {
+      final extension = ordered[index];
       if (!stillSelected()) return null;
       if (totalElapsed.elapsed >= totalTimeout) break;
-      if (!extension.enabled || (forDownload && !extension.allowDownloads)) {
-        continue;
+      if (group != null &&
+          best != null &&
+          !preferredUris.contains(extension.manifestUri)) {
+        break;
       }
       // A slow preferred source must leave time for the next source.
       final elapsed = Stopwatch()..start();
+      final remainingSources = ordered.length - index;
+      final remainingTotal = totalTimeout - totalElapsed.elapsed;
+      final sourceBudget = _limitTimeout(
+        lookupTimeout,
+        remainingSources > 1
+            ? Duration(
+                microseconds: remainingTotal.inMicroseconds ~/ remainingSources,
+              )
+            : remainingTotal,
+      );
       Duration timeRemaining() => _limitTimeout(
-        lookupTimeout - elapsed.elapsed,
+        sourceBudget - elapsed.elapsed,
         totalTimeout - totalElapsed.elapsed,
       );
       bool current() => stillSelected() && timeRemaining() > Duration.zero;
       try {
         _Manifest? manifest;
-        if (extension.protocol != AudioExtensionProtocol.monochrome) {
+        if (extension.protocol == AudioExtensionProtocol.bitChord) {
           manifest = await _manifest(
             extension.manifestUri,
           ).timeout(timeRemaining());
@@ -305,7 +401,7 @@ class AudioExtensionResolver {
         final AudioStreamResolution? resolution;
         if (allowCached && track.id.isNotEmpty && verified != null) {
           resolution = verified.resolution;
-        } else if (manifest == null) {
+        } else if (extension.protocol == AudioExtensionProtocol.monochrome) {
           resolution = await _findMonochrome(
             extension,
             track,
@@ -314,7 +410,26 @@ class AudioExtensionResolver {
             timeout: timeRemaining,
             probeTimeout: mediaProbeTimeout,
           );
-        } else {
+        } else if (extension.protocol == AudioExtensionProtocol.pencariMusic) {
+          resolution = await _findPencariMusic(
+            extension,
+            track,
+            queries,
+            current: current,
+            timeout: timeRemaining,
+            probeTimeout: mediaProbeTimeout,
+          );
+        } else if (extension.protocol ==
+            AudioExtensionProtocol.internetArchive) {
+          resolution = await _findInternetArchive(
+            extension,
+            track,
+            queries,
+            current: current,
+            timeout: timeRemaining,
+            probeTimeout: mediaProbeTimeout,
+          );
+        } else if (manifest != null) {
           resolution = await _findRecording(
             manifest,
             track,
@@ -323,6 +438,8 @@ class AudioExtensionResolver {
             timeout: timeRemaining,
             probeTimeout: mediaProbeTimeout,
           );
+        } else {
+          resolution = null;
         }
         if (!stillSelected()) return null;
         if (resolution == null) continue;
@@ -583,15 +700,200 @@ class AudioExtensionResolver {
     return best;
   }
 
+  Future<AudioStreamResolution?> _findPencariMusic(
+    AudioExtension extension,
+    TrackInfo track,
+    List<String> queries, {
+    required bool Function() current,
+    required Duration Function() timeout,
+    required Duration probeTimeout,
+  }) async {
+    final attempted = <String>{};
+    AudioStreamResolution? best;
+    for (final query in queries) {
+      if (!current() || attempted.length >= _maximumMatchingCandidates) break;
+      final response = await _jsonDocument(
+        PencariMusicAudioSource.searchUri(extension.manifestUri, query),
+        timeout: _limitTimeout(timeout(), _searchTimeout),
+        shouldContinue: current,
+        allowMetadataRedirect: PencariMusicAudioSource.allowsMetadataRedirect,
+      );
+      final matches = _matcher.rankedMatches(
+        track,
+        PencariMusicAudioSource.parseSearch(response.body),
+        allowMissingDuration: true,
+      );
+      for (final match in matches) {
+        if (!current() || attempted.length >= _maximumMatchingCandidates) break;
+        if (!attempted.add(match.id)) continue;
+        try {
+          final stream = await _json(
+            PencariMusicAudioSource.streamUri(extension.manifestUri, match.id),
+            timeout: _limitTimeout(timeout(), _streamTimeout),
+            shouldContinue: current,
+            allowMetadataRedirect:
+                PencariMusicAudioSource.allowsMetadataRedirect,
+          );
+          if (!current()) return best;
+          if (stream == null ||
+              _flag(stream['encrypted']) ||
+              !const {
+                'none',
+                'direct',
+                '',
+              }.contains('${stream['manifest'] ?? ''}'.toLowerCase().trim())) {
+            continue;
+          }
+          final uri = audioExtensionHttpsUri(
+            stream['url'] ?? stream['streamUrl'] ?? stream['streamURL'],
+          );
+          if (uri == null) continue;
+          final audio = await _probeFlac(
+            uri,
+            duration: track.duration!,
+            formatId: sha256
+                .convert(
+                  utf8.encode(
+                    jsonEncode([extension.manifestUri.toString(), match.id]),
+                  ),
+                )
+                .toString(),
+            headers: _mediaHeaders(stream['headers']),
+            timeout: _limitTimeout(timeout(), probeTimeout),
+            shouldContinue: current,
+          );
+          if (audio != null && _betterFlac(audio, best)) best = audio;
+          if (best != null && _maximumFlacQuality(best)) return best;
+        } on AudioExtensionException catch (error) {
+          if (error.reason == AudioExtensionError.restricted) rethrow;
+        } on Exception {
+          // A failed rendition does not invalidate other matching tracks.
+        }
+      }
+      if (best != null) break;
+    }
+    return best;
+  }
+
+  Future<AudioStreamResolution?> _findInternetArchive(
+    AudioExtension extension,
+    TrackInfo track,
+    List<String> queries, {
+    required bool Function() current,
+    required Duration Function() timeout,
+    required Duration probeTimeout,
+  }) async {
+    final attemptedItems = <String>{};
+    final attemptedFiles = <String>{};
+    AudioStreamResolution? best;
+    // Album terms can locate an item whose searchable metadata does not
+    // include the song title. File-level matching remains mandatory.
+    final album = track.album?.trim();
+    final artist = track.artists.firstOrNull ?? track.artist;
+    final searchQueries = <(String, String?)>{
+      (queries.last, artist),
+      if (album != null && album.isNotEmpty) (album, artist),
+      (queries.last, null),
+      if (album != null && album.isNotEmpty) (album, null),
+    };
+    for (final query in searchQueries) {
+      if (!current() ||
+          attemptedItems.length >= InternetArchiveAudioSource.resultLimit) {
+        break;
+      }
+      final response = await _jsonDocument(
+        InternetArchiveAudioSource.searchUri(
+          extension.manifestUri,
+          query.$1,
+          artist: query.$2,
+        ),
+        timeout: _limitTimeout(timeout(), _searchTimeout),
+        shouldContinue: current,
+      );
+      final candidates = <String, ArchiveAudioFile>{};
+      for (final item in InternetArchiveAudioSource.parseSearch(
+        response.body,
+      )) {
+        // Leave time for the actual media prefix validation rather than
+        // spending the complete lookup budget on unrelated item metadata.
+        if (!current() ||
+            timeout() <= const Duration(seconds: 3) ||
+            attemptedItems.length >= InternetArchiveAudioSource.resultLimit) {
+          break;
+        }
+        if (!attemptedItems.add(item.id)) continue;
+        try {
+          final metadata = await _jsonDocument(
+            InternetArchiveAudioSource.metadataUri(
+              extension.manifestUri,
+              item.id,
+            ),
+            timeout: _limitTimeout(
+              timeout() - const Duration(seconds: 3),
+              const Duration(seconds: 4),
+            ),
+            shouldContinue: current,
+            maximumBytes: 1024 * 1024,
+          );
+          for (final file in InternetArchiveAudioSource.parseFiles(
+            extension.manifestUri,
+            item,
+            metadata.body,
+          )) {
+            candidates.putIfAbsent(file.recording.id, () => file);
+          }
+        } on Exception {
+          // Public items may disappear or become restricted between queries.
+        }
+      }
+      final matches = _matcher.rankedMatches(
+        track,
+        candidates.values.map((candidate) => candidate.recording),
+        allowMissingDuration: true,
+      );
+      for (final match in matches) {
+        if (!current() || attemptedFiles.length >= _maximumMatchingCandidates) {
+          break;
+        }
+        if (!attemptedFiles.add(match.id)) continue;
+        try {
+          final audio = await _probeFlac(
+            candidates[match.id]!.uri,
+            duration: track.duration!,
+            formatId: sha256
+                .convert(
+                  utf8.encode(
+                    jsonEncode([extension.manifestUri.toString(), match.id]),
+                  ),
+                )
+                .toString(),
+            headers: _mediaHeaders(null),
+            timeout: _limitTimeout(timeout(), probeTimeout),
+            shouldContinue: current,
+          );
+          if (audio != null && _betterFlac(audio, best)) best = audio;
+          if (best != null && _maximumFlacQuality(best)) return best;
+        } on Exception {
+          // Never use a different file merely because the first is restricted.
+          // Other independently matched public files may still be valid.
+        }
+      }
+      if (best != null) break;
+    }
+    return best;
+  }
+
   Future<Map<Object?, Object?>?> _json(
     Uri uri, {
     required Duration timeout,
     bool Function()? shouldContinue,
+    bool Function(Uri from, Uri to)? allowMetadataRedirect,
   }) async {
     final document = await _jsonDocument(
       uri,
       timeout: timeout,
       shouldContinue: shouldContinue,
+      allowMetadataRedirect: allowMetadataRedirect,
     );
     final body = document.body;
     if (body == null) return null;
@@ -603,12 +905,16 @@ class AudioExtensionResolver {
     Uri uri, {
     required Duration timeout,
     bool Function()? shouldContinue,
+    int maximumBytes = 256 * 1024,
+    bool Function(Uri from, Uri to)? allowMetadataRedirect,
   }) async {
     final result = await _get(
       uri,
       headers: _jsonHeaders,
       timeout: timeout,
       shouldContinue: shouldContinue,
+      maximumBytes: maximumBytes,
+      allowMetadataRedirect: allowMetadataRedirect,
     );
     final response = result.response;
     if (response.statusCode == 404 || response.statusCode == 204) {
@@ -754,6 +1060,8 @@ class AudioExtensionResolver {
     Uri uri, {
     required Map<String, String> headers,
     required Duration timeout,
+    int maximumBytes = 256 * 1024,
+    bool Function(Uri from, Uri to)? allowMetadataRedirect,
     bool probe = false,
     bool Function()? shouldContinue,
   }) async {
@@ -783,7 +1091,7 @@ class AudioExtensionResolver {
         response = await _transport.get(
           uri,
           headers: headers,
-          maximumBytes: probe ? FlacStreamInfo.prefixLength : 256 * 1024,
+          maximumBytes: probe ? FlacStreamInfo.prefixLength : maximumBytes,
           readPrefix: probe,
           timeout: remaining,
         );
@@ -804,7 +1112,9 @@ class AudioExtensionResolver {
           : audioExtensionHttpsUri(uri.resolve(location).toString());
       if (redirected == null ||
           remainingRedirects <= 0 ||
-          (!probe && redirected.origin != uri.origin)) {
+          (!probe &&
+              redirected.origin != uri.origin &&
+              !(allowMetadataRedirect?.call(uri, redirected) ?? false))) {
         throw const AudioExtensionException(AudioExtensionError.unavailable);
       }
       remainingRedirects--;

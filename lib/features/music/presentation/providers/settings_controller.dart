@@ -164,12 +164,20 @@ class SettingsState {
   final bool jioSaavnEnabled;
   final List<AudioExtension> audioExtensions;
   bool get hasHighQualityAudioSource =>
-      jioSaavnEnabled || audioExtensions.any((extension) => extension.enabled);
+      jioSaavnEnabled ||
+      audioExtensions.any(
+        (extension) =>
+            extension.enabled &&
+            extension.protocol != AudioExtensionProtocol.wiochordLossless,
+      );
 
   bool get hasHighQualityDownloadSource =>
       jioSaavnEnabled ||
       audioExtensions.any(
-        (extension) => extension.enabled && extension.allowDownloads,
+        (extension) =>
+            extension.enabled &&
+            extension.allowDownloads &&
+            extension.protocol != AudioExtensionProtocol.wiochordLossless,
       );
   final AudioQualityProfile wifiAudioQuality;
   final AudioQualityProfile mobileAudioQuality;
@@ -1083,10 +1091,48 @@ class SettingsController extends AsyncNotifier<SettingsState> {
         for (final extension in registered) extension.manifestUri: extension,
       };
       for (final extension in incoming) {
-        final previous = byUri[extension.manifestUri];
-        byUri[extension.manifestUri] = previous == null
+        final previous =
+            byUri[extension.manifestUri] ??
+            (extension.protocol == AudioExtensionProtocol.bitChord ||
+                    extension.protocol ==
+                        AudioExtensionProtocol.wiochordLossless
+                ? null
+                : byUri.values
+                      .where(
+                        (item) =>
+                            item.protocol == extension.protocol &&
+                            nativeAudioEndpointKey(item.manifestUri) ==
+                                nativeAudioEndpointKey(extension.manifestUri),
+                      )
+                      .firstOrNull);
+        final uri = previous?.manifestUri ?? extension.manifestUri;
+        byUri[uri] = previous == null
             ? extension
-            : extension.copyWith(enabled: previous.enabled);
+            : extension.copyWith(enabled: previous.enabled, manifestUri: uri);
+      }
+      // Preserve old saved source URIs while reconnecting an aggregate's
+      // members to the deduplicated installed native endpoints.
+      for (final entry in byUri.entries.toList()) {
+        final extension = entry.value;
+        if (extension.protocol != AudioExtensionProtocol.wiochordLossless)
+          continue;
+        byUri[entry.key] = extension.copyWith(
+          memberUris: List.unmodifiable([
+            for (final member in extension.memberUris)
+              byUri.values
+                      .where(
+                        (item) =>
+                            item.protocol != AudioExtensionProtocol.bitChord &&
+                            item.protocol !=
+                                AudioExtensionProtocol.wiochordLossless &&
+                            nativeAudioEndpointKey(item.manifestUri) ==
+                                nativeAudioEndpointKey(member),
+                      )
+                      .firstOrNull
+                      ?.manifestUri ??
+                  member,
+          ]),
+        );
       }
       return byUri.values.toList(growable: false);
     });

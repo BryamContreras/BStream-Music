@@ -15,8 +15,12 @@ def main():
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(20261204)
-    for bits, rate, duration in [(16, 44100, 220), (24, 96000, 80)]:
-        path = output / f"{bits}.flac"
+    for name, bits, rate, duration in [
+        ("16", 16, 44100, 220),
+        ("24", 24, 96000, 80),
+        ("24-192", 24, 192000, 16),
+    ]:
+        path = output / f"{name}.flac"
         with sf.SoundFile(
             path, mode="w", samplerate=rate, channels=2,
             format="FLAC", subtype=f"PCM_{bits}",

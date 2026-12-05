@@ -25,15 +25,26 @@ final audioSourceUsesSingleProfileProvider = Provider<bool>(
 
 final audioSourcePolicyProvider = Provider<AudioSourcePolicy>((ref) {
   final settings = ref.watch(settingsControllerProvider).value;
-  final enabledExtensions = settings?.audioExtensions.where(
-    (item) => item.enabled,
-  );
+  final enabledExtensions = settings == null
+      ? null
+      : const AudioSourcePreference.automatic().orderedExtensions(
+          settings.audioExtensions,
+          forDownload: false,
+        );
   return AudioSourcePolicy(
     jioSaavnEnabled: settings?.jioSaavnEnabled ?? false,
     audioExtensionRevision:
         enabledExtensions == null || enabledExtensions.isEmpty
         ? null
-        : Object.hashAll(enabledExtensions.map((item) => item.manifestUri)),
+        : Object.hashAll(
+            enabledExtensions.map(
+              (item) => Object.hash(
+                item.manifestUri,
+                item.protocol,
+                Object.hashAll(item.memberUris),
+              ),
+            ),
+          ),
     wifiAudioQuality: settings?.wifiAudioQuality ?? AudioQualityProfile.high,
     mobileAudioQuality:
         settings?.mobileAudioQuality ?? AudioQualityProfile.standard,

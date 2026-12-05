@@ -28,6 +28,21 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+139 — 2026-12-05
+
+### Added
+
+- Native WioLand catalog support for Wiochord Lossless, Dial Monochrome,
+  PencariMusic and Internet Archive. The aggregate compares enabled members
+  without duplicate requests, and individual providers remain selectable for
+  streaming and downloads.
+- Resolve Internet Archive recordings from matching public file metadata,
+  not the first file in an item. Verify true FLAC precision and duration on
+  all providers, with bounded lookup deadlines and safe failover.
+- Preserve existing preferences and disabled sources when reimporting a
+  catalog, including Monochrome endpoints previously saved with a slash.
+- Use Android versionCode 4139 for in-place updates.
+
 ## 1.3.1+138 — 2026-12-04
 
 ### Improved
