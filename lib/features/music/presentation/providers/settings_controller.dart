@@ -1114,8 +1114,9 @@ class SettingsController extends AsyncNotifier<SettingsState> {
       // members to the deduplicated installed native endpoints.
       for (final entry in byUri.entries.toList()) {
         final extension = entry.value;
-        if (extension.protocol != AudioExtensionProtocol.wiochordLossless)
+        if (extension.protocol != AudioExtensionProtocol.wiochordLossless) {
           continue;
+        }
         byUri[entry.key] = extension.copyWith(
           memberUris: List.unmodifiable([
             for (final member in extension.memberUris)
