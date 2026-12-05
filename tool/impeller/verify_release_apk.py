@@ -135,7 +135,7 @@ def apk_metadata(path, aapt2, apksigner):
 
 
 def verify_impeller_backend(text, expected):
-    """Require one exact Android application-level manifest preference."""
+    """Verify an explicit preference or require the engine's default policy."""
     elements = []
     stack = []
     for line in text.splitlines():
@@ -157,12 +157,24 @@ def verify_impeller_backend(text, expected):
             attrs = stack[-1]["attrs"]
             require(attr[1] not in attrs, "Duplicate Android meta-data attribute")
             attrs[attr[1]] = attr[2]
-    matches = [
-        node["attrs"].get("value") for node in elements
-        if node["name"] == "meta-data"
-        and node["parent"] is not None and node["parent"]["name"] == "application"
-        and node["attrs"].get("name") == "io.flutter.embedding.android.ImpellerBackend"
+    applications = [
+        node for node in elements if node["name"] == "application"
+        and node["parent"] is not None and node["parent"]["name"] == "manifest"
     ]
+    require(len(applications) == 1, "Expected one Android manifest application")
+    metadata = [
+        node["attrs"] for node in elements
+        if node["name"] == "meta-data"
+        and node["parent"] is applications[0]
+    ]
+    matches = [attrs.get("value") for attrs in metadata
+               if attrs.get("name") == "io.flutter.embedding.android.ImpellerBackend"]
+    if expected == "auto":
+        require(not matches, f"Expected automatic Impeller backend (no preference); got {matches}")
+        require(not any(attrs.get("name") == "io.flutter.embedding.android.EnableImpeller"
+                        for attrs in metadata),
+                "Expected automatic engine policy (no EnableImpeller override)")
+        return "auto"
     require(matches == [expected],
             f"Expected one application-level ImpellerBackend={expected}; got {matches}")
     return expected
@@ -371,8 +383,8 @@ def main(argv=None):
     parser.add_argument("--expected-cert-sha256", help="Independent trusted release signing certificate DER SHA-256")
     parser.add_argument("--minimum-previous-version-code", type=int,
                         help="Require a version code strictly greater than this historical release floor")
-    parser.add_argument("--expected-impeller-backend", choices=("opengles", "vulkan"),
-                        help="Require an exact application-level Impeller backend preference")
+    parser.add_argument("--expected-impeller-backend", choices=("auto", "opengles", "vulkan"),
+                        help="Require automatic engine policy or an exact application-level Impeller backend preference")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     safe_receipt = False

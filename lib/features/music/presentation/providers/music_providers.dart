@@ -342,12 +342,55 @@ final innerTubePlaybackServiceProvider = Provider<InnerTubePlaybackService>((
 
 final downloaderServiceProvider = Provider<DownloaderService>((ref) {
   late final InnerTubeDownloadService service;
+  Future<AudioStreamResolution?> lookupLossless(
+    String url,
+    TrackInfo? metadata,
+    bool Function() shouldContinue, {
+    bool refresh = false,
+  }) async {
+    final settings = ref.read(settingsControllerProvider).value;
+    if (settings == null ||
+        settings.downloadAudioQuality != AudioQualityProfile.high ||
+        !shouldContinue()) {
+      return null;
+    }
+    final preference = settings.downloadAudioSourcePreference;
+    final extensions = preference.orderedExtensions(
+      settings.audioExtensions,
+      forDownload: true,
+    );
+    if (extensions.isEmpty) return null;
+    bool current() {
+      final latest = ref.read(settingsControllerProvider).value;
+      return shouldContinue() &&
+          latest != null &&
+          latest.downloadAudioQuality == AudioQualityProfile.high &&
+          latest.downloadAudioSourcePreference == preference &&
+          identical(latest.audioExtensions, settings.audioExtensions);
+    }
+
+    final track = metadata ?? await service.getInfo(url);
+    if (!current()) return null;
+    final upgrade = await ref
+        .read(audioExtensionResolverProvider)
+        .findUpgrade(
+          track,
+          extensions: extensions,
+          forDownload: true,
+          allowCached: !refresh,
+          preferredManifestUri: preference.preferredExtensionUri,
+          shouldContinue: current,
+        );
+    return current() ? upgrade : null;
+  }
+
   Future<AudioStreamResolution?> lookup(
     String url,
     TrackInfo? metadata,
     AudioStreamResolution baseline,
     bool Function() shouldContinue, {
     bool refresh = false,
+    bool jioOnly = false,
   }) async {
     final preference = ref
         .read(settingsControllerProvider)
@@ -359,8 +402,10 @@ final downloaderServiceProvider = Provider<DownloaderService>((ref) {
       final settings = ref.read(settingsControllerProvider).value;
       return settings != null &&
           settings.downloadAudioSourcePreference == preference &&
-          settings.hasHighQualityDownloadSource &&
-          (!preference.isJioSaavnOnly || settings.jioSaavnEnabled) &&
+          (jioOnly
+              ? settings.jioSaavnEnabled
+              : settings.hasHighQualityDownloadSource &&
+                    (!preference.isJioSaavnOnly || settings.jioSaavnEnabled)) &&
           settings.downloadAudioQuality == AudioQualityProfile.high;
     }
 
@@ -375,7 +420,11 @@ final downloaderServiceProvider = Provider<DownloaderService>((ref) {
         )(
           track,
           currentBitrate: baseline.bitrate,
-          sourcePreference: preference,
+          // Lossless was already considered independently of the baseline;
+          // do not repeat its network lookup when it had no verified match.
+          sourcePreference: jioOnly
+              ? const AudioSourcePreference.jioSaavn()
+              : preference,
           shouldContinue: canUpgrade,
         );
     return canUpgrade() ? upgrade : null;
@@ -384,9 +433,20 @@ final downloaderServiceProvider = Provider<DownloaderService>((ref) {
   service = InnerTubeDownloadService(
     playback: ref.watch(innerTubePlaybackServiceProvider),
     catalog: ref.watch(youtubeMusicSearchProvider),
+    losslessLookup: lookupLossless,
+    refreshLosslessLookup: (url, metadata, shouldContinue) =>
+        lookupLossless(url, metadata, shouldContinue, refresh: true),
     audioUpgrade: lookup,
-    refreshAudioUpgrade: (url, metadata, baseline, shouldContinue) =>
-        lookup(url, metadata, baseline, shouldContinue, refresh: true),
+    postLosslessAudioUpgrade: (url, metadata, baseline, shouldContinue) =>
+        lookup(url, metadata, baseline, shouldContinue, jioOnly: true),
+    refreshAudioUpgrade: (url, metadata, baseline, shouldContinue) => lookup(
+      url,
+      metadata,
+      baseline,
+      shouldContinue,
+      refresh: true,
+      jioOnly: true,
+    ),
   );
   ref.onDispose(() => unawaited(service.dispose()));
   return service;

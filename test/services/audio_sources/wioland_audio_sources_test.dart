@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:bstream_music/services/audio_sources/audio_extension.dart';
 import 'package:bstream_music/services/audio_sources/audio_extension_resolver.dart';
 import 'package:bstream_music/services/audio_sources/audio_source_policy.dart';
+import 'package:bstream_music/services/audio_sources/bounded_audio_http_transport.dart';
 import 'package:bstream_music/services/audio_sources/wio_land_audio_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -79,6 +82,85 @@ void main() {
       expect(transport.requests, hasLength(count));
     },
   );
+
+  for (final forDownload in [false, true]) {
+    test(
+      'overlap remaining native sources only for aggregate streaming (download=$forDownload)',
+      () async {
+        final gated = _GatedWioLandTransport(holdPencari: true);
+        final resolver = AudioExtensionResolver(transport: gated);
+        addTearDown(resolver.dispose);
+        final sources = await resolver.loadSources(wioFixtureCatalog);
+        final pending = resolver.findUpgrade(
+          wioFixtureTrack,
+          extensions: sources,
+          preferredManifestUri: sources.first.manifestUri,
+          forDownload: forDownload,
+        );
+        try {
+          await gated.pencariStarted.future.timeout(const Duration(seconds: 3));
+          if (forDownload) {
+            await Future<void>.delayed(Duration.zero);
+            expect(gated.archiveStarted.isCompleted, isFalse);
+          } else {
+            // Archive's search starts even though Pencari is still waiting.
+            // No wall-clock speed assertion depends on a busy CI runner.
+            await gated.archiveStarted.future.timeout(
+              const Duration(seconds: 3),
+            );
+          }
+        } finally {
+          gated.releasePencari.complete();
+          final result = await pending;
+          expect(result?.sampleRate, 192000);
+        }
+      },
+    );
+  }
+
+  test('maximum first source does not speculate on other origins', () async {
+    final gated = _GatedWioLandTransport(monoMaximum: true);
+    final resolver = AudioExtensionResolver(transport: gated);
+    addTearDown(resolver.dispose);
+    final sources = await resolver.loadSources(wioFixtureCatalog);
+    final result = await resolver.findUpgrade(
+      wioFixtureTrack,
+      extensions: sources,
+      preferredManifestUri: sources.first.manifestUri,
+    );
+    expect(result?.sampleRate, 192000);
+    expect(gated.pencariStarted.isCompleted, isFalse);
+    expect(gated.archiveStarted.isCompleted, isFalse);
+  });
+
+  test('maximum result does not wait for or continue a slower peer', () async {
+    final gated = _GatedWioLandTransport(
+      holdArchive: true,
+      pencariMaximum: true,
+    );
+    final resolver = AudioExtensionResolver(transport: gated);
+    addTearDown(resolver.dispose);
+    final sources = await resolver.loadSources(wioFixtureCatalog);
+    final pending = resolver.findUpgrade(
+      wioFixtureTrack,
+      extensions: sources,
+      preferredManifestUri: sources.first.manifestUri,
+    );
+    try {
+      await gated.archiveStarted.future.timeout(const Duration(seconds: 3));
+      final result = await pending.timeout(const Duration(seconds: 3));
+      expect(result?.sampleRate, 192000);
+      expect(Uri.parse(result!.streamUrl).host, 'media.example');
+    } finally {
+      gated.releaseArchive.complete();
+      await pending;
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      gated.requests.where((uri) => uri.path.startsWith('/metadata/')),
+      isEmpty,
+    );
+  });
 
   test(
     'direct Pencari preference reads real FLAC header, ignores misleading advertised quality',
@@ -264,4 +346,62 @@ void main() {
       expect(uri.queryParameters['q'], contains('format:"24bit Flac"'));
     },
   );
+}
+
+class _GatedWioLandTransport extends WioLandFixtureTransport {
+  _GatedWioLandTransport({
+    this.holdPencari = false,
+    this.holdArchive = false,
+    this.monoMaximum = false,
+    this.pencariMaximum = false,
+  });
+
+  final bool holdPencari;
+  final bool holdArchive;
+  final bool monoMaximum;
+  final bool pencariMaximum;
+  final pencariStarted = Completer<void>();
+  final archiveStarted = Completer<void>();
+  final releasePencari = Completer<void>();
+  final releaseArchive = Completer<void>();
+
+  @override
+  Future<BoundedAudioHttpResponse> get(
+    Uri uri, {
+    Map<String, String> headers = const {},
+    int maximumBytes = 512 * 1024,
+    bool readPrefix = false,
+    Duration? timeout,
+  }) async {
+    if (uri.path == '/public/music/search' && !pencariStarted.isCompleted) {
+      pencariStarted.complete();
+      if (holdPencari) await releasePencari.future;
+    }
+    if (uri.path == '/advancedsearch.php' && !archiveStarted.isCompleted) {
+      archiveStarted.complete();
+      if (holdArchive) await releaseArchive.future;
+    }
+    final response = await super.get(
+      uri,
+      headers: headers,
+      maximumBytes: maximumBytes,
+      readPrefix: readPrefix,
+      timeout: timeout,
+    );
+    if ((monoMaximum && uri.path == '/track/100') ||
+        (pencariMaximum && uri.path == '/pencari.flac')) {
+      const sampleRate = 192000;
+      final bytes = Uint8List.fromList(response.body);
+      ByteData.sublistView(bytes).setUint64(
+        18,
+        (sampleRate << 44) | (1 << 41) | (23 << 36) | (sampleRate * 180),
+      );
+      return BoundedAudioHttpResponse(
+        statusCode: response.statusCode,
+        body: bytes,
+        headers: response.headers,
+      );
+    }
+    return response;
+  }
 }

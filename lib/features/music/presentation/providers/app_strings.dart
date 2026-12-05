@@ -1325,6 +1325,14 @@ class AppStrings {
   );
   String get addAudioSource =>
       choose('Agregar fuente de audio', 'Add audio source');
+  String get editAudioSource =>
+      choose('Editar fuente de audio', 'Edit audio source');
+  String get saveAudioSourceChanges =>
+      choose('Guardar cambios', 'Save changes');
+  String get audioExtensionEditAmbiguous => choose(
+    'El catálogo contiene varias fuentes. Elige un enlace de fuente individual para sustituir esta configuración, o agrega el catálogo por separado.',
+    'The catalog contains several sources. Choose an individual source URL to replace this configuration, or add the catalog separately.',
+  );
   String get audioExtensionUrl =>
       choose('Enlace de la extensión', 'Extension URL');
   String get audioExtensionUrlHelp => choose(

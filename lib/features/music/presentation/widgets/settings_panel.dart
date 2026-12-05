@@ -615,16 +615,15 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
         jioSaavnEnabled: state.jioSaavnEnabled,
         extensions: state.audioExtensions,
         strings: strings,
-        onAdd: () => _showAddAudioSourceDialog(strings),
+        onAdd: () => _showAudioSourceDialog(strings),
         onJioSaavnChanged: (enabled) => ref
             .read(settingsControllerProvider.notifier)
             .setJioSaavnEnabled(enabled),
         onExtensionChanged: (extension, enabled) => ref
             .read(settingsControllerProvider.notifier)
             .setAudioExtensionEnabled(extension.manifestUri, enabled),
-        onRemove: (extension) => ref
-            .read(settingsControllerProvider.notifier)
-            .removeAudioExtension(extension.manifestUri),
+        onEdit: (extension) =>
+            _showAudioSourceDialog(strings, editing: extension),
       ),
       _SettingsRoute.dataSaving => _DataSavingSettings(
         state: state,
@@ -1051,18 +1050,32 @@ class _SettingsPanelState extends ConsumerState<SettingsPanel> {
     );
   }
 
-  Future<void> _showAddAudioSourceDialog(AppStrings strings) async {
+  Future<void> _showAudioSourceDialog(
+    AppStrings strings, {
+    AudioExtension? editing,
+  }) async {
     final resolver = ref.read(audioExtensionResolverProvider);
-    final extensions = await showAppDialog<List<AudioExtension>>(
+    final result = await showAppDialog<_AudioExtensionDialogResult>(
       context: context,
-      builder: (_) =>
-          _AddAudioSourceDialog(strings: strings, onLoad: resolver.loadSources),
+      builder: (_) => _AudioSourceDialog(
+        strings: strings,
+        onLoad: resolver.loadSources,
+        editing: editing,
+      ),
     );
-    if (!mounted || extensions == null) return;
+    if (!mounted || result == null) return;
     try {
-      await ref
-          .read(settingsControllerProvider.notifier)
-          .addAudioExtensions(extensions);
+      final controller = ref.read(settingsControllerProvider.notifier);
+      if (result.remove && editing != null) {
+        await controller.removeAudioExtension(editing.manifestUri);
+      } else if (editing != null) {
+        await controller.replaceAudioExtension(
+          editing.manifestUri,
+          result.extensions,
+        );
+      } else {
+        await controller.addAudioExtensions(result.extensions);
+      }
     } catch (_) {
       if (mounted) _showSnackBar(strings.audioExtensionUnavailable);
     }
@@ -4454,7 +4467,7 @@ class _AudioSourcesSettings extends StatelessWidget {
     required this.onAdd,
     required this.onJioSaavnChanged,
     required this.onExtensionChanged,
-    required this.onRemove,
+    required this.onEdit,
   });
 
   final bool jioSaavnEnabled;
@@ -4463,7 +4476,7 @@ class _AudioSourcesSettings extends StatelessWidget {
   final VoidCallback onAdd;
   final ValueChanged<bool> onJioSaavnChanged;
   final void Function(AudioExtension, bool) onExtensionChanged;
-  final ValueChanged<AudioExtension> onRemove;
+  final ValueChanged<AudioExtension> onEdit;
 
   @override
   Widget build(BuildContext context) => _SettingsSectionPanel(
@@ -4511,7 +4524,7 @@ class _AudioSourcesSettings extends StatelessWidget {
           subtitle: extension.allowDownloads
               ? extension.manifestUri.host
               : strings.audioExtensionStreamingOnly,
-          onTap: () => onExtensionChanged(extension, !extension.enabled),
+          onTap: () => onEdit(extension),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -4519,10 +4532,9 @@ class _AudioSourcesSettings extends StatelessWidget {
                 value: extension.enabled,
                 onChanged: (value) => onExtensionChanged(extension, value),
               ),
-              IconButton(
-                tooltip: strings.removeAudioSource,
-                onPressed: () => onRemove(extension),
-                icon: const Icon(Icons.delete_outline_rounded),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ],
           ),
@@ -4540,19 +4552,37 @@ class _AudioSourcesSettings extends StatelessWidget {
   );
 }
 
-class _AddAudioSourceDialog extends StatefulWidget {
-  const _AddAudioSourceDialog({required this.strings, required this.onLoad});
+class _AudioExtensionDialogResult {
+  const _AudioExtensionDialogResult.loaded(this.extensions) : remove = false;
+  const _AudioExtensionDialogResult.removed()
+    : extensions = const [],
+      remove = true;
+
+  final List<AudioExtension> extensions;
+  final bool remove;
+}
+
+class _AudioSourceDialog extends StatefulWidget {
+  const _AudioSourceDialog({
+    required this.strings,
+    required this.onLoad,
+    this.editing,
+  });
 
   final AppStrings strings;
   final Future<List<AudioExtension>> Function(String url) onLoad;
+  final AudioExtension? editing;
 
   @override
-  State<_AddAudioSourceDialog> createState() => _AddAudioSourceDialogState();
+  State<_AudioSourceDialog> createState() => _AudioSourceDialogState();
 }
 
-class _AddAudioSourceDialogState extends State<_AddAudioSourceDialog> {
-  final _url = TextEditingController();
+class _AudioSourceDialogState extends State<_AudioSourceDialog> {
+  late final _url = TextEditingController(
+    text: widget.editing?.manifestUri.toString(),
+  );
   AudioExtensionError? _error;
+  bool _ambiguousReplacement = false;
   bool _loading = false;
 
   @override
@@ -4568,6 +4598,7 @@ class _AddAudioSourceDialogState extends State<_AddAudioSourceDialog> {
     setState(() {
       _loading = true;
       _error = null;
+      _ambiguousReplacement = false;
     });
     try {
       final extensions = await widget.onLoad(url);
@@ -4576,8 +4607,16 @@ class _AddAudioSourceDialogState extends State<_AddAudioSourceDialog> {
           AudioExtensionError.noAvailableSources,
         );
       }
+      final editing = widget.editing;
+      if (editing != null &&
+          audioExtensionReplacement(editing, extensions) == null) {
+        if (mounted) setState(() => _ambiguousReplacement = true);
+        return;
+      }
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.of(context).pop(extensions);
+        Navigator.of(
+          context,
+        ).pop(_AudioExtensionDialogResult.loaded(extensions));
       }
     } on AudioExtensionException catch (error) {
       if (mounted) setState(() => _error = error.reason);
@@ -4591,22 +4630,31 @@ class _AddAudioSourceDialogState extends State<_AddAudioSourceDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = widget.strings;
-    final errorText = switch (_error) {
-      AudioExtensionError.invalidUrl => strings.audioExtensionInvalidUrl,
-      AudioExtensionError.unavailable => strings.audioExtensionUnavailable,
-      AudioExtensionError.unsupported => strings.audioExtensionUnsupported,
-      AudioExtensionError.restricted => strings.audioExtensionRestricted,
-      AudioExtensionError.officialClientOnly =>
-        strings.audioExtensionOfficialClientOnly,
-      AudioExtensionError.outputRequired =>
-        strings.audioExtensionOutputRequired,
-      AudioExtensionError.moduleIndex => strings.audioExtensionModuleIndex,
-      AudioExtensionError.noAvailableSources =>
-        strings.audioExtensionNoAvailableSources,
-      null => null,
-    };
+    final errorText = _ambiguousReplacement
+        ? strings.audioExtensionEditAmbiguous
+        : switch (_error) {
+            AudioExtensionError.invalidUrl => strings.audioExtensionInvalidUrl,
+            AudioExtensionError.unavailable =>
+              strings.audioExtensionUnavailable,
+            AudioExtensionError.unsupported =>
+              strings.audioExtensionUnsupported,
+            AudioExtensionError.restricted => strings.audioExtensionRestricted,
+            AudioExtensionError.officialClientOnly =>
+              strings.audioExtensionOfficialClientOnly,
+            AudioExtensionError.outputRequired =>
+              strings.audioExtensionOutputRequired,
+            AudioExtensionError.moduleIndex =>
+              strings.audioExtensionModuleIndex,
+            AudioExtensionError.noAvailableSources =>
+              strings.audioExtensionNoAvailableSources,
+            null => null,
+          };
     return AppAlertDialog(
-      title: Text(strings.addAudioSource),
+      title: Text(
+        widget.editing == null
+            ? strings.addAudioSource
+            : strings.editAudioSource,
+      ),
       scrollable: true,
       content: SizedBox(
         width: 400,
@@ -4620,7 +4668,12 @@ class _AddAudioSourceDialogState extends State<_AddAudioSourceDialog> {
           enableSuggestions: false,
           onSubmitted: (_) => _submit(),
           onChanged: (_) {
-            if (_error != null) setState(() => _error = null);
+            if (_error != null || _ambiguousReplacement) {
+              setState(() {
+                _error = null;
+                _ambiguousReplacement = false;
+              });
+            }
           },
           decoration: InputDecoration(
             labelText: strings.audioExtensionUrl,
@@ -4631,6 +4684,19 @@ class _AddAudioSourceDialogState extends State<_AddAudioSourceDialog> {
         ),
       ),
       actions: [
+        if (widget.editing != null)
+          TextButton(
+            key: const ValueKey('audio-extension-remove'),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: _loading
+                ? null
+                : () => Navigator.of(
+                    context,
+                  ).pop(const _AudioExtensionDialogResult.removed()),
+            child: Text(strings.removeAudioSource),
+          ),
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
           child: Text(strings.cancel),
@@ -4643,8 +4709,16 @@ class _AddAudioSourceDialogState extends State<_AddAudioSourceDialog> {
                   dimension: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Icon(Icons.add_rounded),
-          label: Text(strings.addAudioSource),
+              : Icon(
+                  widget.editing == null
+                      ? Icons.add_rounded
+                      : Icons.check_rounded,
+                ),
+          label: Text(
+            widget.editing == null
+                ? strings.addAudioSource
+                : strings.saveAudioSourceChanges,
+          ),
         ),
       ],
     );

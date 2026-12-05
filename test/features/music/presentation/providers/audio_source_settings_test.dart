@@ -362,6 +362,56 @@ void main() {
   );
 
   test(
+    'early download lossless lookup uses download policy and does not repeat it in the lossy fallback',
+    () async {
+      final extension = _testExtension('flac');
+      final fixture = await prepareSources([extension]);
+      final downloader =
+          fixture.scope.read(downloaderServiceProvider)
+              as InnerTubeDownloadService;
+      const track = TrackInfo(
+        id: 'song',
+        title: 'Song',
+        artist: 'Artist',
+        url: 'song',
+      );
+      const baseline = AudioStreamResolution(
+        source: AudioStreamSource.innerTube,
+        streamUrl: 'https://yt.example/audio.m4a',
+        bitrate: 129000,
+      );
+      Future<AudioStreamResolution?> early() =>
+          downloader.losslessLookup!(track.url, track, () => true);
+      await fixture.controller.setDownloadAudioQuality(
+        AudioQualityProfile.standard,
+      );
+      expect(await early(), isNull);
+      expect(fixture.attempts, isEmpty);
+      await fixture.controller.setDownloadAudioQuality(
+        AudioQualityProfile.high,
+        sourcePreference: AudioSourcePreference.audioExtension(
+          extension.manifestUri,
+        ),
+      );
+      expect((await early())?.source, AudioStreamSource.audioExtension);
+      expect(fixture.attempts, ['flac']);
+      fixture.extensions.available = false;
+      fixture.attempts.clear();
+      expect(await early(), isNull);
+      expect(
+        (await downloader.postLosslessAudioUpgrade!(
+          track.url,
+          track,
+          baseline,
+          () => true,
+        ))?.source,
+        AudioStreamSource.jioSaavn,
+      );
+      expect(fixture.attempts, ['flac', 'JioSaavn']);
+    },
+  );
+
+  test(
     'the download resolver uses only the independent download profile',
     () async {
       const track = TrackInfo(

@@ -9,20 +9,9 @@ final downloadControllerProvider =
 /// Percentages change frequently; keep them out of the shared identity set.
 final cancellableDownloadVideoIdsProvider = Provider<Set<String>>((ref) {
   final cancellable = ref.watch(
-    downloadControllerProvider.select(
-      (tasks) => _CancellableDownloadUrls({
-        for (final task in tasks.values)
-          if (task.isCancellable) task.url,
-      }),
-    ),
+    downloadControllerProvider.select(_cancellableUrlsOf),
   );
-  const codec = BStreamTrackLinkCodec();
-  return Set<String>.unmodifiable({
-    for (final url in cancellable.urls)
-      ?codec
-          .tryFromTrack(TrackInfo(id: '', title: '', artist: '', url: url))
-          ?.videoId,
-  });
+  return cancellable.videoIds;
 });
 
 final playlistDownloadVideoIdsProvider = Provider.autoDispose
@@ -54,9 +43,15 @@ final playlistHasPendingDownloadsProvider = Provider.autoDispose
     });
 
 class _CancellableDownloadUrls {
-  const _CancellableDownloadUrls(this.urls);
+  _CancellableDownloadUrls(this.urls);
 
   final Set<String> urls;
+  late final Set<String> videoIds = Set<String>.unmodifiable({
+    for (final url in urls)
+      ?const BStreamTrackLinkCodec()
+          .tryFromTrack(TrackInfo(id: '', title: '', artist: '', url: url))
+          ?.videoId,
+  });
 
   @override
   bool operator ==(Object other) =>
@@ -65,6 +60,29 @@ class _CancellableDownloadUrls {
   @override
   int get hashCode => Object.hashAllUnordered(urls);
 }
+
+// A progress percentage does not change which tracks can be cancelled. Keep
+// that selection attached to the immutable task snapshot, rather than walking
+// and converting every pending URL for every transfer progress notification.
+class _DownloadTaskMap extends UnmodifiableMapView<String, DownloadTaskState> {
+  _DownloadTaskMap(super.tasks, [_CancellableDownloadUrls? unchangedUrls])
+    : cancellableUrls = unchangedUrls ?? _collectCancellableUrls(tasks);
+
+  final _CancellableDownloadUrls cancellableUrls;
+}
+
+_CancellableDownloadUrls _collectCancellableUrls(
+  Map<String, DownloadTaskState> tasks,
+) => _CancellableDownloadUrls({
+  for (final task in tasks.values)
+    if (task.isCancellable) task.url,
+});
+
+_CancellableDownloadUrls _cancellableUrlsOf(
+  Map<String, DownloadTaskState> tasks,
+) => tasks is _DownloadTaskMap
+    ? tasks.cancellableUrls
+    : _collectCancellableUrls(tasks);
 
 const _unsetDownloadTaskValue = Object();
 
@@ -145,11 +163,14 @@ class DownloadTaskState {
 }
 
 class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
-  final _queue = <TrackInfo>[];
+  static const _queuePublishBatchSize = 64;
+  final _queue = Queue<TrackInfo>();
   final _cleanupTimers = <String, Timer>{};
   final _playlistEnqueues = <String, _PlaylistDownloadBatch>{};
   final _cancelGenerations = <String, int>{};
   bool _isProcessing = false;
+  String? _activeDownloadUrl;
+  String? _activeDownloadTaskId;
 
   @override
   Map<String, DownloadTaskState> build() {
@@ -178,14 +199,14 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
               nextError == existing.errorMessage) {
             return;
           }
-          state = {
-            ...state,
-            taskKey!: existing.copyWith(
+          _replaceTask(
+            taskKey!,
+            existing.copyWith(
               status: nextStatus,
               progress: nextProgress,
               errorMessage: nextError,
             ),
-          };
+          );
         });
     ref.onDispose(subscription.cancel);
     ref.onDispose(() {
@@ -196,12 +217,30 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
       for (final batch in _playlistEnqueues.values) {
         batch.cancelled = true;
       }
+      _queue.clear();
     });
-    return const {};
+    return _DownloadTaskMap(const {});
   }
 
-  Future<void> downloadAudio(TrackInfo track) {
-    return _enqueue(track, DownloadMediaType.audio);
+  void _publishTasks(
+    Map<String, DownloadTaskState> next, {
+    bool membershipChanged = true,
+  }) {
+    state = _DownloadTaskMap(
+      next,
+      membershipChanged ? null : _cancellableUrlsOf(state),
+    );
+  }
+
+  void _replaceTask(String url, DownloadTaskState next) {
+    _publishTasks({
+      ...state,
+      url: next,
+    }, membershipChanged: state[url]?.isCancellable != next.isCancellable);
+  }
+
+  Future<void> downloadAudio(TrackInfo track) async {
+    enqueueAudioBatch([track]);
   }
 
   /// Adds only missing audio to the existing queue. File checks are local;
@@ -280,8 +319,20 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
       _cancelGenerations[id] = (_cancelGenerations[id] ?? 0) + 1;
     }
     final urls = pendingPlaylistDownloadUrls(playlist, catalog, library, state);
-    final cancelled = await Future.wait(urls.map(cancelDownload));
-    return cancelled.where((value) => value).length;
+    // A transient failed status emitted by the retrying transport is not a
+    // finished worker. Include it when the user cancels the whole playlist.
+    final activeUrl = _activeDownloadUrl;
+    if (activeUrl != null &&
+        ids.contains(
+          const BStreamTrackLinkCodec()
+              .tryFromTrack(
+                TrackInfo(id: '', title: '', artist: '', url: activeUrl),
+              )
+              ?.videoId,
+        )) {
+      urls.add(activeUrl);
+    }
+    return _cancelDownloads(urls);
   }
 
   Future<int> _queueMissingDownloads(
@@ -295,21 +346,44 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
         _cancellationSnapshot(
           items.map((item) => item.remoteTrack).whereType<TrackInfo>(),
         );
-    final activeVideoIds = <String>{
-      for (final task in state.values)
-        if (task.isCancellable)
-          ?codec
-              .tryFromTrack(
-                TrackInfo(id: '', title: '', artist: '', url: task.url),
-              )
-              ?.videoId,
-    };
     final seen = <String>{};
     final availability = <String, Future<bool>>{};
     final probe = ref.read(localAudioUsabilityProbeProvider);
+    final pending = <(TrackInfo, String)>[];
     var queued = 0;
+    var examined = 0;
+
+    bool cancelled() => !ref.mounted || isCancelled?.call() == true;
+
+    void flush() {
+      if (pending.isEmpty) return;
+      if (cancelled()) {
+        pending.clear();
+        return;
+      }
+      // A different playlist may have queued equivalent URL variants while
+      // this preparation awaited a local file probe or yielded to the UI.
+      // Recheck once per publication, not for every task in the playlist.
+      final activeVideoIds = _cancellableUrlsOf(state).videoIds;
+      queued += enqueueAudioBatch([
+        for (final (track, identity) in pending)
+          if ((_cancelGenerations[identity] ?? 0) == generations[identity] &&
+              !activeVideoIds.contains(identity))
+            track,
+      ]);
+      pending.clear();
+    }
+
     for (final item in items) {
-      if (isCancelled?.call() == true) break;
+      if (examined == _queuePublishBatchSize) {
+        flush();
+        examined = 0;
+        // Also yield if every item in the preceding batch was already saved
+        // or queued. A large no-op selection should not monopolize the UI.
+        await Future<void>.delayed(Duration.zero);
+      }
+      if (cancelled()) break;
+      examined++;
       final remote = item.remoteTrack;
       if (remote == null) continue;
       final identity = codec.tryFromTrack(remote)?.videoId;
@@ -317,26 +391,26 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
       if ((_cancelGenerations[identity] ?? 0) != generations[identity]) {
         continue;
       }
+      if (_cancellableUrlsOf(state).videoIds.contains(identity)) continue;
       final local = item.localTrack;
-      if (local != null &&
-          await availability.putIfAbsent(
-            local.filePath,
-            () => probe(local.filePath),
-          )) {
-        continue;
+      if (local != null) {
+        // Publish the already-ready items before any potentially slow file
+        // check, so cancellation and the active transfer remain responsive.
+        flush();
+        if (await availability.putIfAbsent(
+          local.filePath,
+          () => probe(local.filePath),
+        )) {
+          continue;
+        }
       }
-      if (isCancelled?.call() == true) break;
+      if (cancelled()) break;
       if ((_cancelGenerations[identity] ?? 0) != generations[identity]) {
         continue;
       }
-      if (activeVideoIds.contains(identity) ||
-          state[remote.url]?.isCancellable == true) {
-        continue;
-      }
-      await downloadAudio(remote);
-      activeVideoIds.add(identity);
-      queued++;
+      pending.add((remote, identity));
     }
+    flush();
     return queued;
   }
 
@@ -351,23 +425,47 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
   }
 
   /// Removes a queued task or interrupts only its active transfer.
-  Future<bool> cancelDownload(String url) async {
-    final task = state[url];
-    if (task == null || !task.isCancellable) return false;
+  Future<bool> cancelDownload(String url) async =>
+      await _cancelDownloads({url}) != 0;
 
-    _cleanupTimers.remove(url)?.cancel();
-    _queue.removeWhere((track) => track.url == url);
-    state = Map<String, DownloadTaskState>.from(state)..remove(url);
+  Future<int> _cancelDownloads(Set<String> urls) async {
+    final removed = <DownloadTaskState>[
+      for (final url in urls)
+        if (state[url] case final task?
+            when task.isCancellable || task.taskId == _activeDownloadTaskId)
+          task,
+    ];
+    if (removed.isEmpty) return 0;
+    final removedUrls = {for (final task in removed) task.url};
+    for (final url in removedUrls) {
+      _cleanupTimers.remove(url)?.cancel();
+    }
+    _queue.removeWhere((track) => removedUrls.contains(track.url));
+    _publishTasks(
+      Map<String, DownloadTaskState>.from(state)
+        ..removeWhere((url, _) => removedUrls.contains(url)),
+    );
 
-    if (task.status == DownloadProgressStatus.running) {
+    // A running transfer can temporarily report queued during a retry. Its
+    // cancellation must still reach the transport.
+    final interrupted = removed
+        .where(
+          (task) =>
+              task.status == DownloadProgressStatus.running ||
+              task.taskId == _activeDownloadTaskId,
+        )
+        .toList(growable: false);
+    if (interrupted.isNotEmpty) {
       final downloader = ref.read(downloaderServiceProvider);
       if (downloader is CancellableDownloaderService) {
-        await (downloader as CancellableDownloaderService).cancelDownload(
-          task.taskId,
-        );
+        for (final task in interrupted) {
+          await (downloader as CancellableDownloaderService).cancelDownload(
+            task.taskId,
+          );
+        }
       }
     }
-    return true;
+    return removed.length;
   }
 
   Future<LocalTrack> downloadAudioForLibrary(
@@ -380,27 +478,34 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
     return result.track;
   }
 
-  Future<void> _enqueue(TrackInfo track, DownloadMediaType mediaType) async {
-    final existing = state[track.url];
-    if (existing != null &&
-        existing.status != DownloadProgressStatus.failed &&
-        existing.status != DownloadProgressStatus.completed) {
-      return;
-    }
-
-    _cleanupTimers.remove(track.url)?.cancel();
-    state = {
-      ...state,
-      track.url: DownloadTaskState(
+  /// Adds a bounded publication of work without starting extra download
+  /// workers. The existing worker owns resolution, networking and persistence.
+  @protected
+  int enqueueAudioBatch(Iterable<TrackInfo> tracks) {
+    final next = Map<String, DownloadTaskState>.from(state);
+    var added = 0;
+    for (final track in tracks) {
+      final existing = next[track.url];
+      if (existing?.isCancellable == true ||
+          (existing != null && existing.taskId == _activeDownloadTaskId)) {
+        continue;
+      }
+      _cleanupTimers.remove(track.url)?.cancel();
+      next[track.url] = DownloadTaskState(
         url: track.url,
         taskId: const Uuid().v4(),
-        mediaType: mediaType,
+        mediaType: DownloadMediaType.audio,
         status: DownloadProgressStatus.queued,
         title: track.title,
-      ),
-    };
-    _queue.add(track);
-    unawaited(_processQueue());
+      );
+      _queue.addLast(track);
+      added++;
+    }
+    if (added != 0) {
+      _publishTasks(next);
+      unawaited(_processQueue());
+    }
+    return added;
   }
 
   Future<void> _processQueue() async {
@@ -410,8 +515,8 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
     _isProcessing = true;
 
     try {
-      while (_queue.isNotEmpty) {
-        final track = _queue.removeAt(0);
+      while (ref.mounted && _queue.isNotEmpty) {
+        final track = _queue.removeFirst();
         if (!state.containsKey(track.url)) {
           continue;
         }
@@ -428,38 +533,43 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
       return;
     }
     final taskId = queued.taskId;
-    state = {
-      ...state,
-      track.url: queued.copyWith(status: DownloadProgressStatus.running),
-    };
-
-    final helper = ref.read(localTrackDownloadHelperProvider);
-    helper.registerCancellationProbe(
-      taskId,
-      () => state[track.url]?.taskId != taskId,
+    _activeDownloadUrl = track.url;
+    _activeDownloadTaskId = taskId;
+    _replaceTask(
+      track.url,
+      queued.copyWith(status: DownloadProgressStatus.running),
     );
+
+    LocalTrackDownloadHelper? helper;
     try {
-      final outcome = await helper.resolveForLibrary(
+      final activeHelper = ref.read(localTrackDownloadHelperProvider);
+      helper = activeHelper;
+      activeHelper.registerCancellationProbe(
+        taskId,
+        () => !ref.mounted || state[track.url]?.taskId != taskId,
+      );
+      final outcome = await activeHelper.resolveForLibrary(
         track,
         taskId: taskId,
         onResolved: (resolved) {
+          if (!ref.mounted) return;
           final active = state[track.url];
           if (active?.taskId != taskId) {
             return;
           }
-          state = {
-            ...state,
-            track.url: active!.copyWith(title: resolved.title),
-          };
+          if (active!.title != resolved.title) {
+            _replaceTask(track.url, active.copyWith(title: resolved.title));
+          }
         },
       );
+      if (!ref.mounted) return;
       final active = state[track.url];
       if (active?.taskId != taskId) {
         return;
       }
-      state = {
-        ...state,
-        track.url: active!.copyWith(
+      _replaceTask(
+        track.url,
+        active!.copyWith(
           status: DownloadProgressStatus.completed,
           progress: 1,
           result: outcome.downloadResult,
@@ -467,9 +577,10 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
           errorMessage: null,
           reusedExisting: outcome.reusedExisting,
         ),
-      };
+      );
       _scheduleCleanup(track.url, const Duration(seconds: 3));
     } catch (error, stackTrace) {
+      if (!ref.mounted) return;
       final active = state[track.url];
       if (active?.taskId != taskId) {
         return;
@@ -480,16 +591,18 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
               error.code == 'flac_download_interrupted'
           ? ref.read(appStringsProvider).flacDownloadInterrupted
           : error.toString();
-      state = {
-        ...state,
-        track.url: active!.copyWith(
+      _replaceTask(
+        track.url,
+        active!.copyWith(
           status: DownloadProgressStatus.failed,
           errorMessage: errorMessage,
         ),
-      };
+      );
       _scheduleCleanup(track.url, const Duration(seconds: 10));
     } finally {
-      helper.unregisterCancellationProbe(taskId);
+      helper?.unregisterCancellationProbe(taskId);
+      _activeDownloadUrl = null;
+      _activeDownloadTaskId = null;
     }
   }
 
@@ -512,15 +625,13 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
   }
 
   String? _taskKeyForProgress(DownloadProgress progress) {
-    if (progress.taskId.isNotEmpty) {
-      for (final entry in state.entries) {
-        if (entry.value.taskId == progress.taskId) {
-          return entry.key;
-        }
-      }
-      return null;
-    }
-    return state.containsKey(progress.url) ? progress.url : null;
+    final url = _activeDownloadUrl;
+    if (url == null || state[url]?.taskId != _activeDownloadTaskId) return null;
+    return (progress.taskId.isNotEmpty
+            ? progress.taskId == _activeDownloadTaskId
+            : progress.url == url)
+        ? url
+        : null;
   }
 
   double? _nextProgress(double? current, double? incoming) {
@@ -538,7 +649,7 @@ class DownloadController extends Notifier<Map<String, DownloadTaskState>> {
     _cleanupTimers.remove(url)?.cancel();
     _cleanupTimers[url] = Timer(delay, () {
       final next = Map<String, DownloadTaskState>.from(state)..remove(url);
-      state = next;
+      _publishTasks(next, membershipChanged: false);
       _cleanupTimers.remove(url);
     });
   }

@@ -28,6 +28,24 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+140 — 2026-12-05
+
+### Improved
+
+- Keep the UI frame rate adaptive with a ceiling of 90 FPS, preserving
+  existing lower animation limits and the custom Flutter engine's default
+  compatible graphics-backend selection.
+- Open the installed audio-source editor from its card, keeping activation
+  on the separate switch and making edit/removal accessible.
+- Resolve independently verified FLAC downloads without a redundant
+  YouTube media lookup; overlap up to two independent native source lookups
+  for automatic streaming comparisons and avoid redundant standby seeks.
+- Batch large playlist queue publications and cancellations, cache shared
+  artwork, and narrow duplicate lookups in SQLite to reduce work during
+  bulk downloads while keeping ordinary playlist transfers serial.
+- Add local Android integration benchmarks for large queues and WioLand
+  latency. Use Android versionCode 4140 for in-place updates.
+
 ## 1.3.1+139 — 2026-12-05
 
 ### Added

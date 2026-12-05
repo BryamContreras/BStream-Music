@@ -21,10 +21,11 @@ application-level Impeller backend metadata in the merged APK manifest.
 It fails closed if any ABI uses a different engine. No native engine
 rebuild is needed on every Actions run.
 
-The app manifest prefers `io.flutter.embedding.android.ImpellerBackend=opengles`.
-The custom engine uses Impeller OpenGL ES where supported and retains its
-normal Vulkan fallback if the preferred backend cannot initialize. It
-does not disable Impeller or change the graphical quality. Debug/Profile
+The app manifest leaves `io.flutter.embedding.android.ImpellerBackend` and
+`io.flutter.embedding.android.EnableImpeller` unset. The pinned custom engine
+therefore applies its own normal backend and compatibility selection instead
+of preferring OpenGL ES or forcing Vulkan. CI verifies that automatic policy
+in every merged APK manifest. Debug/Profile
 continue using the pinned official SDK artifacts; desktop and iOS builds
 are unaffected.
 
@@ -34,8 +35,8 @@ The original `com.bstream.bstream_music` application ID and the four
 existing `BSTREAM_ANDROID_*` signing secrets are unchanged.
 The public v1.2.9 APK plus the verified 1.3.1 Actions APKs establish
 the certificate SHA-256 trust anchor. Release builds stop before APK
-artifact upload if signature, version, ABI, engine bytes or backend
-preference verification fails. The build never creates signing keys.
+artifact upload if signature, version, ABI, engine bytes or automatic backend
+policy verification fails. The build never creates signing keys.
 
 All Android APKs use a single versionCode = numeric pubspec build
 number + 4000, rather than individually adding Flutter split-ABI

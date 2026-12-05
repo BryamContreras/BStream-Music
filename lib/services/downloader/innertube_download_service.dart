@@ -29,6 +29,15 @@ typedef DownloadAudioUpgrade =
       bool Function() shouldContinue,
     );
 
+/// A lossless rendition is independently verified against the catalog track;
+/// it does not need YouTube's compressed media URL or bitrate as a baseline.
+typedef DownloadLosslessLookup =
+    Future<AudioStreamResolution?> Function(
+      String url,
+      TrackInfo? metadata,
+      bool Function() shouldContinue,
+    );
+
 /// Downloader and metadata adapter backed only by InnerTube and `dart:io`.
 final class InnerTubeDownloadService
     implements DownloaderService, CancellableDownloaderService {
@@ -40,6 +49,9 @@ final class InnerTubeDownloadService
     this.disposePlaybackService = false,
     this.audioUpgrade,
     this.refreshAudioUpgrade,
+    this.losslessLookup,
+    this.refreshLosslessLookup,
+    this.postLosslessAudioUpgrade,
   }) : _transfer = transfer ?? HttpAudioTransfer() {
     if (maxStreamRefreshes < 0) {
       throw ArgumentError.value(
@@ -61,6 +73,12 @@ final class InnerTubeDownloadService
   final bool disposePlaybackService;
   final DownloadAudioUpgrade? audioUpgrade;
   final DownloadAudioUpgrade? refreshAudioUpgrade;
+  final DownloadLosslessLookup? losslessLookup;
+  final DownloadLosslessLookup? refreshLosslessLookup;
+
+  /// Optional compressed-source comparison after the independent lossless
+  /// lookup. The ordinary upgrade callback remains available to older clients.
+  final DownloadAudioUpgrade? postLosslessAudioUpgrade;
   final StreamController<DownloadProgress> _progress =
       StreamController<DownloadProgress>.broadcast(sync: true);
   final Set<String> _cancelledTaskIds = <String>{};
@@ -185,14 +203,61 @@ final class InnerTubeDownloadService
           url: url,
           status: DownloadProgressStatus.queued,
           progress: 0,
-          message: 'Preparando descarga con InnerTube',
+          message: 'Preparando descarga',
         ),
       );
       final requestedName = options.fileName?.trim();
-      final metadata = requestedName == null || requestedName.isEmpty
-          ? await getInfo(url)
-          : null;
+      final metadata =
+          options.track ??
+          (requestedName == null || requestedName.isEmpty
+              ? await getInfo(url)
+              : null);
       _ensureTaskActive(taskId);
+      // Resolve the selected FLAC before contacting YouTube's media server.
+      // On a playlist this avoids a complete, otherwise unused media probe
+      // for each track, while standard and JioSaavn downloads retain their
+      // existing baseline/comparison and fallback path.
+      if (losslessLookup != null && InnerTubeVideoId.extract(url) != null) {
+        AudioStreamResolution? selected;
+        try {
+          selected = await losslessLookup!(
+            url,
+            metadata,
+            () => !_disposed && !_isTaskCancelled(taskId),
+          );
+        } on Object {
+          _ensureTaskActive(taskId);
+        }
+        _ensureTaskActive(taskId);
+        final selectedUri = selected == null
+            ? null
+            : Uri.tryParse(selected.streamUrl);
+        if (selected != null &&
+            selected.isVerifiedLosslessExtension &&
+            selectedUri != null &&
+            selectedUri.host.isNotEmpty &&
+            const {'http', 'https'}.contains(selectedUri.scheme)) {
+          try {
+            return await _downloadUpgradedAudio(
+              url,
+              options,
+              taskId,
+              selected,
+              baseline: null,
+              metadata: metadata,
+              destinationPaths: destinationPaths,
+            );
+          } on HttpAudioTransferException catch (error) {
+            _ensureTaskActive(taskId);
+            // Do not silently downgrade a requested FLAC or lose its partial.
+            throw DownloaderException(
+              'No se pudo completar el FLAC. Inténtalo de nuevo.',
+              code: 'flac_download_interrupted',
+              details: error,
+            );
+          }
+        }
+      }
       final excludedProfileKeys = <String>{};
       var resolved = await _resolveDownloadStream(
         url,
@@ -212,7 +277,10 @@ final class InnerTubeDownloadService
       );
       AudioStreamResolution? upgrade;
       try {
-        upgrade = await audioUpgrade?.call(
+        final compare = losslessLookup != null
+            ? postLosslessAudioUpgrade ?? audioUpgrade
+            : audioUpgrade;
+        upgrade = await compare?.call(
           url,
           options.track ?? metadata,
           baseline,
@@ -420,7 +488,7 @@ final class InnerTubeDownloadService
     DownloadOptions options,
     String taskId,
     AudioStreamResolution source, {
-    required AudioStreamResolution baseline,
+    required AudioStreamResolution? baseline,
     required TrackInfo? metadata,
     required Set<String> destinationPaths,
   }) async {
@@ -489,12 +557,18 @@ final class InnerTubeDownloadService
       if (!_canRefreshExternalSource(error)) rethrow;
       AudioStreamResolution? refreshed;
       try {
-        refreshed = await refreshAudioUpgrade?.call(
-          url,
-          metadata,
-          baseline,
-          () => !_disposed && !_isTaskCancelled(taskId),
-        );
+        refreshed = baseline == null
+            ? await refreshLosslessLookup?.call(
+                url,
+                metadata,
+                () => !_disposed && !_isTaskCancelled(taskId),
+              )
+            : await refreshAudioUpgrade?.call(
+                url,
+                metadata,
+                baseline,
+                () => !_disposed && !_isTaskCancelled(taskId),
+              );
       } on Object {
         // Keep the original transport error and resumable partial.
       }

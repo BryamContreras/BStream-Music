@@ -469,6 +469,36 @@ class LocalDatabaseService {
     return rows.map(LocalTrackModel.fromMap).toList(growable: false);
   }
 
+  /// Narrow download lookups before mapping JSON fields and sorting the
+  /// library. Keep URL aliases, escaped URLs and source-less legacy rows as
+  /// candidates: the download helper applies the authoritative identity test.
+  /// The result uses the same relative order as [getLocalTracks].
+  Future<List<LocalTrack>> getYouTubeDownloadCandidates(String videoId) async {
+    final canonicalId = _canonicalYouTubeVideoId(videoId);
+    if (canonicalId == null) return getLocalTracks();
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+      SELECT local_tracks.*
+      FROM local_tracks
+      LEFT JOIN library_track_order
+        ON library_track_order.track_id = local_tracks.id
+      WHERE local_tracks.source_id = ?
+         OR instr(local_tracks.source_url, ?) > 0
+         OR instr(local_tracks.source_url, '%') > 0
+         OR local_tracks.source_url IS NULL
+         OR trim(local_tracks.source_url, ?) = ''
+      ORDER BY
+        CASE WHEN library_track_order.position IS NULL THEN 1 ELSE 0 END,
+        library_track_order.position ASC,
+        local_tracks.added_at DESC,
+        local_tracks.id ASC
+    ''',
+      [canonicalId, canonicalId, _dartTrimWhitespace],
+    );
+    return rows.map(LocalTrackModel.fromMap).toList(growable: false);
+  }
+
   /// Identities needed to exclude library tracks from recommendations. Avoid
   /// sorting the library or decoding artwork, artists and every track model.
   Future<Set<String>> getLocalTrackIdentityKeys() async {
@@ -3585,6 +3615,13 @@ int _int(Object? value) {
 }
 
 int? _nullableInt(Object? value) => value == null ? null : _int(value);
+
+// The characters recognized by Dart String.trim, mirrored in the SQL
+// candidate query so even whitespace-only legacy sources remain eligible.
+const _dartTrimWhitespace =
+    '\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680'
+    '\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009'
+    '\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
 
 String? _canonicalYouTubeVideoId(Object? value) {
   final candidate = value?.toString().trim();

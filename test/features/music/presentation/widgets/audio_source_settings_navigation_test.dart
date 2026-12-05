@@ -18,6 +18,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../support/audio_source_edit_ui_fixture.dart';
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -176,7 +178,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(toggle).value, isFalse);
 
-    await tester.tap(find.byTooltip(strings.removeAudioSource));
+    // The card opens management; the switch is the only toggle for an
+    // installed external source.
+    await tester.tap(find.text(extension.name));
+    await tester.pumpAndSettle();
+    expect(find.text(strings.editAudioSource), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller?.text, uri.toString());
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(find.byKey(const ValueKey('audio-extension-remove')));
     await tester.pumpAndSettle();
     expect(installed, findsNothing);
     expect(
@@ -185,6 +194,17 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'editing an installed source validates link and preserves its settings',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await exerciseAudioSourceEditUi(tester);
+    },
+  );
 
   testWidgets(
     'desktop exposes separate streaming and download quality choices',

@@ -416,6 +416,37 @@ void main() {
       expect(fixture.musicRepository.downloadCalls, 0);
     });
 
+    test(
+      'uses narrow library reads for both download identity checks',
+      () async {
+        final fixture = await _DownloadFixture.create(useNarrowLookup: true);
+        addTearDown(fixture.dispose);
+        final repository =
+            fixture.libraryRepository as _NarrowMemoryLibraryRepository;
+        final matching = await fixture.addExisting(
+          sourceUrl: 'https://youtu.be/dQw4w9WgXcQ?t=9',
+          createFile: false,
+        );
+        // The candidate list is deliberately broad: this other strong source
+        // must not be mistaken for an equivalent recording by metadata alone.
+        await fixture.addExisting(
+          sourceUrl: 'https://catalog.example/tracks/dQw4w9WgXcQ',
+        );
+
+        final result = await fixture.helper.resolveForLibrary(
+          _remoteTrack(
+            id: 'dQw4w9WgXcQ',
+            url: 'https://music.youtube.com/watch?v=dQw4w9WgXcQ',
+          ),
+        );
+        expect(result.reusedExisting, isFalse);
+        expect(result.track.id, matching.id);
+        expect(fixture.musicRepository.downloadCalls, 1);
+        expect(repository.candidateQueries, ['dQw4w9WgXcQ', 'dQw4w9WgXcQ']);
+        expect(repository.fullReads, 0);
+      },
+    );
+
     for (final invalidFile in ['missing', 'zero bytes']) {
       test('redownloads when the matching file is $invalidFile', () async {
         final fixture = await _DownloadFixture.create();
@@ -720,6 +751,72 @@ void main() {
         isTrue,
       );
     });
+
+    test(
+      'reuses one validated album cover for several separate downloads',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        var requests = 0;
+        var validations = 0;
+        server.listen((request) async {
+          requests++;
+          request.response.headers.contentType = ContentType('image', 'png');
+          request.response.add(_validArtworkBytes);
+          await request.response.close();
+        });
+        final origin = 'http://${server.address.address}:${server.port}';
+        final fixture = await _DownloadFixture.create(
+          thumbnailValidator: (bytes) async {
+            validations++;
+            return image.decodeImage(bytes) == null ? null : '.png';
+          },
+        );
+        addTearDown(fixture.dispose);
+        Future<LocalTrackDownloadResult> download(int index) =>
+            HttpOverrides.runWithHttpOverrides(
+              () => fixture.helper.resolveForLibrary(
+                TrackInfo(
+                  id: 'album-$index',
+                  title: 'Song $index',
+                  artist: 'Artist',
+                  artists: const ['Artist'],
+                  album: 'Same album',
+                  url: 'https://catalog.example/tracks/album-$index',
+                  thumbnailUrl: '$origin/album.png',
+                  duration: const Duration(minutes: 3),
+                ),
+              ),
+              _RealHttpOverrides(),
+            );
+        final results = <LocalTrackDownloadResult>[
+          for (var index = 0; index < 4; index++) await download(index),
+        ];
+        expect(requests, 1);
+        expect(validations, 1);
+        final covers = results
+            .map((result) => result.track.thumbnailPath!)
+            .toSet();
+        expect(covers, hasLength(4));
+        for (final cover in covers) {
+          expect(await File(cover).readAsBytes(), _validArtworkBytes);
+        }
+        await File(covers.first).delete();
+        for (final cover in covers.skip(1)) {
+          expect(await File(cover).exists(), isTrue);
+        }
+
+        await fixture.container
+            .read(libraryOperationCoordinatorProvider)
+            .runExclusive(
+              LibraryMaintenancePhase.committingRestore,
+              () async {},
+            );
+        await download(4);
+        expect(requests, 2);
+        expect(validations, 2);
+      },
+    );
 
     test('rejects an HTML response disguised as JPEG artwork', () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -1468,13 +1565,16 @@ class _DownloadFixture {
     LocalTrackThumbnailValidator? thumbnailValidator,
     LocalTrackLegacyArtworkCleanup? legacyArtworkCleanup,
     _RecordingAudioMetadataService? metadataService,
+    bool useNarrowLookup = false,
   }) async {
     final tempDirectory = await Directory.systemTemp.createTemp(
       'bstream-download-dedupe-',
     );
-    final libraryRepository = _MemoryLibraryRepository(
-      failSavingLocalTrack: failSavingLocalTrack,
-    );
+    final libraryRepository = useNarrowLookup
+        ? _NarrowMemoryLibraryRepository(
+            failSavingLocalTrack: failSavingLocalTrack,
+          )
+        : _MemoryLibraryRepository(failSavingLocalTrack: failSavingLocalTrack);
     final musicRepository = _RecordingMusicRepository(
       downloadGate: downloadGate,
       returnUnrelatedFile: returnUnrelatedFile,
@@ -1753,4 +1853,27 @@ class _MemoryLibraryRepository implements LibraryRepository {
 
   @override
   Future<void> deletePlaylist(String playlistId) async {}
+}
+
+class _NarrowMemoryLibraryRepository extends _MemoryLibraryRepository
+    implements YouTubeDownloadCandidateLookup {
+  _NarrowMemoryLibraryRepository({super.failSavingLocalTrack});
+
+  final List<String> candidateQueries = [];
+  int fullReads = 0;
+
+  @override
+  Future<List<LocalTrack>> getLocalTracks() {
+    fullReads++;
+    return super.getLocalTracks();
+  }
+
+  @override
+  Future<List<LocalTrack>> getYouTubeDownloadCandidates(String videoId) async {
+    candidateQueries.add(videoId);
+    return [
+      for (final track in localTracks)
+        if (track.sourceUrl?.contains(videoId) ?? true) track,
+    ];
+  }
 }

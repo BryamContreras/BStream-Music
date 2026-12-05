@@ -109,6 +109,43 @@ Uri nativeAudioEndpointKey(Uri uri) {
   return uri.replace(pathSegments: segments);
 }
 
+/// Chooses the logical replacement when editing an installed source URL that
+/// resolves to one or more sources. Prefer the same backend and stable ID;
+/// never arbitrarily move the user's preference to an unrelated provider.
+AudioExtension? audioExtensionReplacement(
+  AudioExtension previous,
+  List<AudioExtension> candidates, {
+  bool sameBackendOnly = false,
+}) {
+  final sameProtocol = candidates.where(
+    (item) => item.protocol == previous.protocol,
+  );
+  final exact = sameProtocol
+      .where((item) => item.manifestUri == previous.manifestUri)
+      .firstOrNull;
+  if (exact != null) return exact;
+  if (previous.protocol != AudioExtensionProtocol.bitChord &&
+      previous.protocol != AudioExtensionProtocol.wiochordLossless) {
+    final equivalent = sameProtocol
+        .where(
+          (item) =>
+              nativeAudioEndpointKey(item.manifestUri) ==
+              nativeAudioEndpointKey(previous.manifestUri),
+        )
+        .firstOrNull;
+    if (equivalent != null) return equivalent;
+  }
+  final sameId = sameProtocol.where((item) => item.id == previous.id);
+  if (sameId.length == 1) return sameId.single;
+  if (sameProtocol.length == 1) return sameProtocol.single;
+  if (sameBackendOnly) return null;
+  final aggregates = candidates.where(
+    (item) => item.protocol == AudioExtensionProtocol.wiochordLossless,
+  );
+  if (aggregates.length == 1) return aggregates.single;
+  return candidates.length == 1 ? candidates.single : null;
+}
+
 String? audioExtensionText(Object? value, {int maximumLength = 1024}) {
   if (value is! String || value.length > maximumLength) return null;
   final text = value.trim();

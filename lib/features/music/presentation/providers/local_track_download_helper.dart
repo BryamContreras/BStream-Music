@@ -51,6 +51,8 @@ class LocalTrackDownloadHelper {
             _legacyThumbnailCleanupGeneration++;
             _cleanedLegacyThumbnailDirectories.clear();
             _legacyThumbnailCleanups.clear();
+            _recentVerifiedArtwork.clear();
+            _recentArtworkBytes = 0;
           }
         });
     ref.onDispose(() => unawaited(maintenance.cancel()));
@@ -63,6 +65,10 @@ class LocalTrackDownloadHelper {
   static const _thumbnailSaveBudget = Duration(seconds: 45);
   static const _maximumParallelDownloads = 3;
   static const _maximumValidatedThumbnailFiles = 4096;
+  static const _recentArtworkBudgetBytes = 4 * 1024 * 1024;
+  static const _recentArtworkMaximumEntryBytes = 1024 * 1024;
+  static const _recentArtworkMaximumEntries = 32;
+  static const _recentArtworkTtl = Duration(minutes: 10);
 
   final Ref _ref;
   final LocalTrackThumbnailValidator? _thumbnailValidator;
@@ -71,6 +77,12 @@ class LocalTrackDownloadHelper {
   final Map<String, Future<void>> _legacyThumbnailCleanups = {};
   int _legacyThumbnailCleanupGeneration = 0;
   final Map<String, (int, DateTime, DateTime)> _validatedThumbnailFiles = {};
+  // Exact source URLs often repeat for every song from one album. Keep a
+  // small warm cache of fully validated *encoded* bytes, not decoded frames.
+  // Each library track still gets its own independently owned thumbnail.
+  final Map<String, _RecentVerifiedArtwork> _recentVerifiedArtwork = {};
+  final Stopwatch _recentArtworkClock = Stopwatch()..start();
+  int _recentArtworkBytes = 0;
   final Map<String, Future<LocalTrackDownloadResult>> _inFlight = {};
   final Map<String, Future<LocalTrackDownloadResult>> _resolvedInFlight = {};
   final Map<String, bool Function()> _cancellationProbes = {};
@@ -593,7 +605,7 @@ class LocalTrackDownloadHelper {
   }
 
   Future<LocalTrack?> findExistingLocalTrack(TrackInfo track) async {
-    final tracks = await _ref.read(libraryRepositoryProvider).getLocalTracks();
+    final tracks = await _downloadCandidates(track);
     for (final localTrack in tracks) {
       if (_matchesTrackIdentity(localTrack, track) &&
           await _isUsableAudioFile(localTrack.filePath)) {
@@ -604,13 +616,26 @@ class LocalTrackDownloadHelper {
   }
 
   Future<LocalTrack?> _findMatchingLocalTrack(TrackInfo track) async {
-    final tracks = await _ref.read(libraryRepositoryProvider).getLocalTracks();
+    final tracks = await _downloadCandidates(track);
     for (final localTrack in tracks) {
       if (_matchesTrackIdentity(localTrack, track)) {
         return localTrack;
       }
     }
     return null;
+  }
+
+  Future<List<LocalTrack>> _downloadCandidates(TrackInfo track) {
+    final repository = _ref.read(libraryRepositoryProvider);
+    final source = _canonicalSource(track.url);
+    final match = source == null
+        ? null
+        : RegExp(r'^youtube:([A-Za-z0-9_-]{11})$').firstMatch(source);
+    if (match != null && repository is YouTubeDownloadCandidateLookup) {
+      return (repository as YouTubeDownloadCandidateLookup)
+          .getYouTubeDownloadCandidates(match.group(1)!);
+    }
+    return repository.getLocalTracks();
   }
 
   Future<String> _audioDirectory() async {
@@ -1298,6 +1323,8 @@ class LocalTrackDownloadHelper {
       return null;
     }
 
+    _rememberRecentArtwork(uri.toString(), bytes, extension);
+
     return _storeThumbnailBytes(
       bytes,
       extension,
@@ -1321,19 +1348,25 @@ class LocalTrackDownloadHelper {
         continue;
       }
       try {
-        final cachedFile = await findCachedFile(uri.toString());
-        if (cachedFile == null) {
-          continue;
+        final source = uri.toString();
+        final recent = _recentArtworkFor(source);
+        final Uint8List bytes;
+        final String extension;
+        if (recent != null) {
+          bytes = recent.bytes;
+          extension = recent.extension;
+        } else {
+          final cachedFile = await findCachedFile(source);
+          if (cachedFile == null) continue;
+          final length = await cachedFile.length();
+          if (length <= 0 || length > _maxThumbnailBytes) continue;
+          bytes = await cachedFile.readAsBytes();
+          final validatedExtension = await _thumbnailExtension(bytes);
+          if (validatedExtension == null) continue;
+          extension = validatedExtension;
+          _rememberRecentArtwork(source, bytes, extension);
         }
-        final length = await cachedFile.length();
-        if (length <= 0 || length > _maxThumbnailBytes) {
-          continue;
-        }
-        final bytes = await cachedFile.readAsBytes();
-        final extension = await _thumbnailExtension(bytes);
-        if (extension == null) {
-          continue;
-        }
+        _throwIfDownloadCancelled(isCancelled);
         final saved = await _storeThumbnailBytes(
           bytes,
           extension,
@@ -1354,6 +1387,42 @@ class LocalTrackDownloadHelper {
       }
     }
     return null;
+  }
+
+  _RecentVerifiedArtwork? _recentArtworkFor(String source) {
+    final entry = _recentVerifiedArtwork.remove(source);
+    if (entry == null) return null;
+    if (_recentArtworkClock.elapsed - entry.savedAt > _recentArtworkTtl) {
+      _recentArtworkBytes -= entry.bytes.length;
+      return null;
+    }
+    _recentVerifiedArtwork[source] = entry;
+    return entry;
+  }
+
+  void _rememberRecentArtwork(
+    String source,
+    List<int> bytes,
+    String extension,
+  ) {
+    if (bytes.length > _recentArtworkMaximumEntryBytes || bytes.isEmpty) return;
+    final previous = _recentVerifiedArtwork.remove(source);
+    if (previous != null) _recentArtworkBytes -= previous.bytes.length;
+    while (_recentVerifiedArtwork.isNotEmpty &&
+        (_recentVerifiedArtwork.length >= _recentArtworkMaximumEntries ||
+            _recentArtworkBytes + bytes.length > _recentArtworkBudgetBytes)) {
+      final oldest = _recentVerifiedArtwork.remove(
+        _recentVerifiedArtwork.keys.first,
+      )!;
+      _recentArtworkBytes -= oldest.bytes.length;
+    }
+    final data = Uint8List.fromList(bytes);
+    _recentVerifiedArtwork[source] = _RecentVerifiedArtwork(
+      data,
+      extension,
+      _recentArtworkClock.elapsed,
+    );
+    _recentArtworkBytes += data.length;
   }
 
   Future<({String path, bool createdNewFile, Uint8List? replacedBytes})>
@@ -1649,4 +1718,12 @@ class _SavedThumbnail {
   final String sourceUrl;
   final bool createdNewFile;
   final Uint8List? replacedBytes;
+}
+
+class _RecentVerifiedArtwork {
+  const _RecentVerifiedArtwork(this.bytes, this.extension, this.savedAt);
+
+  final Uint8List bytes;
+  final String extension;
+  final Duration savedAt;
 }

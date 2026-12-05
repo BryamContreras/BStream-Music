@@ -1114,9 +1114,18 @@ class JustAudioPlayerService
           (detectedDuration - duration).abs() > audioUpgradeDurationTolerance) {
         return false;
       }
-      await incoming
-          .seek(outgoing.position, index: index)
-          .timeout(_operationTimeout);
+      const alignmentTolerance = Duration(milliseconds: 50);
+      bool needsAlignment() =>
+          incoming.currentIndex != index ||
+          (incoming.position - outgoing.position).abs() > alignmentTolerance;
+      // The standby was loaded at the outgoing deck's position. If it is
+      // already aligned, seeking again can discard the FLAC buffer and ask
+      // the CDN for the very same range. Keep that decoder work instead.
+      if (needsAlignment()) {
+        await incoming
+            .seek(outgoing.position, index: index)
+            .timeout(_operationTimeout);
+      }
       if (!isCurrent()) return false;
       if (incoming.processingState != ProcessingState.ready) {
         await incoming.playerStateStream
@@ -1126,11 +1135,13 @@ class JustAudioPlayerService
             .timeout(_operationTimeout);
       }
       if (!isCurrent()) return false;
-      // The first seek may have waited for a decoder buffer. Align once more
-      // inside that now-warm range, then start muted without pausing the source.
-      await incoming
-          .seek(outgoing.position, index: index)
-          .timeout(_operationTimeout);
+      // The first alignment may have waited for a decoder buffer. Correct
+      // drift only if the outgoing position advanced enough to need it.
+      if (needsAlignment()) {
+        await incoming
+            .seek(outgoing.position, index: index)
+            .timeout(_operationTimeout);
+      }
       if (!isCurrent()) return false;
       unawaited(_playCrossfadeIncoming(incoming, generation, prepared));
       if (!incoming.playing ||
@@ -1147,8 +1158,7 @@ class JustAudioPlayerService
       // Starting a prepared decoder can buffer after the last seek while the
       // original keeps advancing. Align again after that readiness boundary,
       // before either deck's gain changes, instead of exposing an old clock.
-      if ((incoming.position - outgoing.position).abs() >
-          const Duration(milliseconds: 50)) {
+      if (needsAlignment()) {
         await incoming
             .seek(outgoing.position, index: index)
             .timeout(_operationTimeout);
@@ -1162,6 +1172,7 @@ class JustAudioPlayerService
         }
       }
       if (!isCurrent() ||
+          incoming.currentIndex != index ||
           (incoming.position - outgoing.position).abs() >
               const Duration(milliseconds: 250)) {
         return false;

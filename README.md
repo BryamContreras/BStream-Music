@@ -2,13 +2,13 @@
 
 ![Flutter 3.47.9](https://img.shields.io/badge/Flutter-3.47.9-02569B?logo=flutter&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Android%20%7C%20iOS%20%7C%20Windows%20%7C%20Linux%20%7C%20macOS-blue)
-![Version](https://img.shields.io/badge/version-1.3.1%2B133-brightgreen)
+![Version](https://img.shields.io/badge/version-1.3.1%2B140-brightgreen)
 ![Build](https://github.com/BryamContreras/BStream-Music/actions/workflows/desktop-builds.yml/badge.svg?branch=main)
 ![License](https://img.shields.io/badge/license-BSD--2--Clause-green)
 
 BStream Music is a cross-platform music player and library manager built with Flutter. It lets you search for music, play and download tracks, organize a local library, and manage playlists on Android, iOS, Windows, Linux, and macOS.
 
-Current version: **1.3.1+139**.
+Current version: **1.3.1+140**.
 
 > The repository does not store media content. YouTube search, playback, and
 > downloads use BStream's self-contained Dart InnerTube pipeline. Supported

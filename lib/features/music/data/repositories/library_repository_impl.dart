@@ -3,7 +3,8 @@ import '../../domain/entities/playlist.dart';
 import '../../domain/repositories/library_repository.dart';
 import '../datasources/local_music_datasource.dart';
 
-class LibraryRepositoryImpl implements LibraryRepository {
+class LibraryRepositoryImpl
+    implements LibraryRepository, YouTubeDownloadCandidateLookup {
   const LibraryRepositoryImpl(this._localDataSource);
 
   final LocalMusicDataSource _localDataSource;
@@ -11,6 +12,11 @@ class LibraryRepositoryImpl implements LibraryRepository {
   @override
   Future<List<LocalTrack>> getLocalTracks() {
     return _localDataSource.getLocalTracks();
+  }
+
+  @override
+  Future<List<LocalTrack>> getYouTubeDownloadCandidates(String videoId) {
+    return _localDataSource.getYouTubeDownloadCandidates(videoId);
   }
 
   @override

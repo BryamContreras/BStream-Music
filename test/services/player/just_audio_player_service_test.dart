@@ -1080,6 +1080,29 @@ void main() {
   );
 
   group('same-recording source upgrades', () {
+    test(
+      'keeps the buffer of an already aligned standby without reseeking',
+      () async {
+        final fixture = await _CrossfadeFixture.create();
+        addTearDown(fixture.dispose);
+        const position = Duration(seconds: 41);
+        await fixture.service.playRemoteSource(_remoteSource('current'));
+        fixture.primary
+          ..emitDuration(const Duration(minutes: 3))
+          ..emitPosition(position);
+        await _drainEvents();
+
+        expect(
+          await fixture.service.upgradeRemoteSource(_upgradeSource()),
+          isTrue,
+        );
+        expect(fixture.standby.sourceLoadCalls.last.initialPosition, position);
+        expect(fixture.standby.seekCalls, 0);
+        expect(fixture.service.currentSnapshot.position, position);
+        expect(fixture.service.currentSnapshot.status, PlayerStatus.playing);
+      },
+    );
+
     for (final (difference, accepted) in [
       (const Duration(seconds: 3), true),
       (const Duration(milliseconds: 3001), false),

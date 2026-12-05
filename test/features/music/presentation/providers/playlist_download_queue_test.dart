@@ -15,7 +15,16 @@ import 'package:bstream_music/services/downloader/downloader_service.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../../../support/playlist_download_queue_stress_fixture.dart';
+
 void main() {
+  test(
+    'a large playlist publishes bounded batches with just one transfer',
+    () async {
+      await exercisePlaylistDownloadQueueStress();
+    },
+  );
+
   test(
     'playlist cancellation also blocks matching selection downloads awaiting file checks',
     () async {
@@ -400,24 +409,28 @@ class _QueuedDownloads extends DownloadController {
   Map<String, DownloadTaskState> build() => initial;
 
   @override
-  Future<void> downloadAudio(TrackInfo track) async {
-    tracks.add(track);
-    state = {
-      ...state,
-      track.url: DownloadTaskState(
+  int enqueueAudioBatch(Iterable<TrackInfo> batch) {
+    final next = {...state};
+    var added = 0;
+    for (final track in batch) {
+      if (next[track.url]?.isCancellable == true) continue;
+      tracks.add(track);
+      next[track.url] = DownloadTaskState(
         url: track.url,
         taskId: 'queued-${tracks.length}',
         mediaType: DownloadMediaType.audio,
         status: DownloadProgressStatus.queued,
-      ),
-    };
+      );
+      added++;
+    }
+    if (added != 0) state = next;
+    return added;
   }
 }
 
 class _CancellableDownloads
     implements DownloaderService, CancellableDownloaderService {
   final cancelledTasks = <String>[];
-
   @override
   Future<void> cancelDownload(String taskId) async =>
       cancelledTasks.add(taskId);

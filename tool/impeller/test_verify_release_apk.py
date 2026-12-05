@@ -41,6 +41,28 @@ class MetadataTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(verify.VerificationError):
                 verify.verify_impeller_backend(invalid, "opengles")
 
+    def test_automatic_impeller_policy_requires_absence_of_overrides(self):
+        head = "E: manifest\n  E: application (line=1)\n"
+        other = (
+            "    E: meta-data (line=2)\n"
+            '      A: android:name(0x01010003)="unrelated.setting"\n'
+            '      A: android:value(0x01010024)="on"\n'
+        )
+        preference = other.replace("unrelated.setting", "io.flutter.embedding.android.ImpellerBackend")
+        enable = other.replace("unrelated.setting", "io.flutter.embedding.android.EnableImpeller")
+        self.assertEqual(verify.verify_impeller_backend(head + other, "auto"), "auto")
+        for invalid in (
+            "", "E: manifest\n", head + "  E: application\n",
+            head + preference.replace('"on"', '"opengles"'),
+            head + preference.replace('"on"', '"vulkan"'),
+            head + preference.replace('"on"', '"auto"'),
+            head + preference.replace('"on"', '@0x7f010001'),
+            head + enable.replace('"on"', '(type 0x12)0x0'),
+            head + enable.replace('"on"', '(type 0x12)0xffffffff'),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(verify.VerificationError):
+                verify.verify_impeller_backend(invalid, "auto")
+
     def test_badging_valid(self):
         data = verify.parse_badging(
             "package: name='com.example.app' versionCode='2132' versionName='1.3.2' compileSdkVersion='37'\n"
@@ -202,6 +224,22 @@ class ReleaseVerificationTests(unittest.TestCase):
                                         "AndroidManifest.xml", self.candidate)
             with self.assertRaises(verify.VerificationError):
                 self.verify(expected_impeller_backend="vulkan")
+
+    def test_automatic_backend_is_checked_in_final_apk(self):
+        tree = "E: manifest\n  E: application\n"
+        with patch.object(verify, "run_tool", return_value=tree) as run:
+            receipt = self.verify(expected_impeller_backend="auto")
+            self.assertEqual(receipt["candidate"]["impellerBackendPreference"], "auto")
+            run.assert_called_once_with(Path("aapt2"), "dump", "xmltree", "--file",
+                                        "AndroidManifest.xml", self.candidate)
+        override = (
+            "    E: meta-data\n"
+            '      A: android:name(0x01010003)="io.flutter.embedding.android.ImpellerBackend"\n'
+            '      A: android:value(0x01010024)="vulkan"\n'
+        )
+        with patch.object(verify, "run_tool", return_value=tree + override):
+            with self.assertRaisesRegex(verify.VerificationError, "automatic Impeller backend"):
+                self.verify(expected_impeller_backend="auto")
 
     def test_requires_correct_engines_for_all_abis(self):
         for abi in self.abis:

@@ -1086,56 +1086,212 @@ class SettingsController extends AsyncNotifier<SettingsState> {
   Future<void> addAudioExtensions(Iterable<AudioExtension> extensions) {
     final incoming = extensions.toList(growable: false);
     if (incoming.isEmpty) return Future.value();
-    return _updateAudioExtensions((registered) {
-      final byUri = {
-        for (final extension in registered) extension.manifestUri: extension,
-      };
-      for (final extension in incoming) {
-        final previous =
-            byUri[extension.manifestUri] ??
-            (extension.protocol == AudioExtensionProtocol.bitChord ||
-                    extension.protocol ==
-                        AudioExtensionProtocol.wiochordLossless
-                ? null
-                : byUri.values
-                      .where(
-                        (item) =>
-                            item.protocol == extension.protocol &&
-                            nativeAudioEndpointKey(item.manifestUri) ==
-                                nativeAudioEndpointKey(extension.manifestUri),
-                      )
-                      .firstOrNull);
-        final uri = previous?.manifestUri ?? extension.manifestUri;
-        byUri[uri] = previous == null
-            ? extension
-            : extension.copyWith(enabled: previous.enabled, manifestUri: uri);
+    return _updateAudioExtensions(
+      (registered) => _mergeAudioExtensions(registered, incoming),
+    );
+  }
+
+  bool _isNativeAudioExtension(AudioExtension extension) =>
+      extension.protocol != AudioExtensionProtocol.bitChord &&
+      extension.protocol != AudioExtensionProtocol.wiochordLossless;
+
+  bool _sameAudioEndpoint(AudioExtension left, AudioExtension right) =>
+      left.manifestUri == right.manifestUri ||
+      (_isNativeAudioExtension(left) &&
+          left.protocol == right.protocol &&
+          nativeAudioEndpointKey(left.manifestUri) ==
+              nativeAudioEndpointKey(right.manifestUri));
+
+  AudioExtension? _installedAudioEndpoint(
+    Iterable<AudioExtension> installed,
+    AudioExtension incoming,
+  ) =>
+      installed
+          .where((source) => source.manifestUri == incoming.manifestUri)
+          .firstOrNull ??
+      installed
+          .where((source) => _sameAudioEndpoint(source, incoming))
+          .firstOrNull;
+
+  List<AudioExtension> _mergeAudioExtensions(
+    Iterable<AudioExtension> registered,
+    List<AudioExtension> incoming,
+  ) {
+    final byUri = {
+      for (final extension in registered) extension.manifestUri: extension,
+    };
+    for (final extension in incoming) {
+      final previous = _installedAudioEndpoint(byUri.values, extension);
+      final uri = previous?.manifestUri ?? extension.manifestUri;
+      byUri[uri] = previous == null
+          ? extension
+          : extension.copyWith(enabled: previous.enabled, manifestUri: uri);
+    }
+    // Preserve old saved source URIs while reconnecting an aggregate's
+    // members to the deduplicated installed native endpoints.
+    for (final entry in byUri.entries.toList()) {
+      final extension = entry.value;
+      if (extension.protocol != AudioExtensionProtocol.wiochordLossless) {
+        continue;
       }
-      // Preserve old saved source URIs while reconnecting an aggregate's
-      // members to the deduplicated installed native endpoints.
-      for (final entry in byUri.entries.toList()) {
-        final extension = entry.value;
-        if (extension.protocol != AudioExtensionProtocol.wiochordLossless) {
+      byUri[entry.key] = extension.copyWith(
+        memberUris: List.unmodifiable({
+          for (final member in extension.memberUris)
+            byUri.values
+                    .where(
+                      (item) =>
+                          _isNativeAudioExtension(item) &&
+                          nativeAudioEndpointKey(item.manifestUri) ==
+                              nativeAudioEndpointKey(member),
+                    )
+                    .firstOrNull
+                    ?.manifestUri ??
+                member,
+        }),
+      );
+    }
+    return byUri.values.toList(growable: false);
+  }
+
+  /// Replaces a configured endpoint after validating the new link. Only the
+  /// edited source and unambiguously migrated members of an edited catalog are
+  /// replaced. Existing unrelated sources retain their URI/order/toggle.
+  Future<void> replaceAudioExtension(
+    Uri previousUri,
+    Iterable<AudioExtension> extensions,
+  ) async {
+    final incoming = extensions.toList(growable: false);
+    if (incoming.isEmpty) return;
+    final loaded = state.asData?.value ?? await future;
+    final current = state.asData?.value ?? loaded;
+    final previous = current.audioExtensions
+        .where((source) => source.manifestUri == previousUri)
+        .firstOrNull;
+    // A different settings action may have removed the source while its
+    // replacement URL was being verified. Do not silently reinstall it.
+    if (previous == null) return;
+
+    final replacement = audioExtensionReplacement(previous, incoming);
+    if (replacement == null) {
+      throw ArgumentError(
+        'The new catalog does not identify one replacement source.',
+      );
+    }
+
+    final replacements = <Uri, AudioExtension>{previousUri: replacement};
+    if (previous.protocol == AudioExtensionProtocol.wiochordLossless &&
+        replacement.protocol == AudioExtensionProtocol.wiochordLossless) {
+      final newMembers = incoming
+          .where((item) => replacement.memberUris.contains(item.manifestUri))
+          .toList(growable: false);
+      for (final installed in current.audioExtensions) {
+        if (!_isNativeAudioExtension(installed) ||
+            !previous.memberUris.contains(installed.manifestUri)) {
           continue;
         }
-        byUri[entry.key] = extension.copyWith(
-          memberUris: List.unmodifiable([
-            for (final member in extension.memberUris)
-              byUri.values
-                      .where(
-                        (item) =>
-                            item.protocol != AudioExtensionProtocol.bitChord &&
-                            item.protocol !=
-                                AudioExtensionProtocol.wiochordLossless &&
-                            nativeAudioEndpointKey(item.manifestUri) ==
-                                nativeAudioEndpointKey(member),
-                      )
-                      .firstOrNull
-                      ?.manifestUri ??
-                  member,
-          ]),
+        final migrated = audioExtensionReplacement(
+          installed,
+          newMembers,
+          sameBackendOnly: true,
         );
+        if (migrated != null) replacements[installed.manifestUri] = migrated;
       }
-      return byUri.values.toList(growable: false);
+    }
+
+    // A new link may point to an already installed source. In that case merge
+    // it into that source, preserving the existing source's own toggle/URI.
+    // Otherwise retain the edited source's position and toggle.
+    final reserved = current.audioExtensions
+        .where((item) => !replacements.containsKey(item.manifestUri))
+        .toList();
+    final registered = <AudioExtension>[];
+    for (final installed in current.audioExtensions) {
+      final migrated = replacements[installed.manifestUri];
+      if (migrated == null) {
+        registered.add(installed);
+        continue;
+      }
+      if (_installedAudioEndpoint(reserved, migrated) != null) continue;
+      final substitute = migrated.copyWith(
+        enabled: installed.enabled,
+        manifestUri: _sameAudioEndpoint(installed, migrated)
+            ? installed.manifestUri
+            : migrated.manifestUri,
+      );
+      registered.add(substitute);
+      reserved.add(substitute);
+    }
+    final merged = _mergeAudioExtensions(registered, incoming);
+    final migratedEndpoints = <Uri, AudioExtension>{
+      for (final entry in replacements.entries)
+        entry.key: ?_installedAudioEndpoint(merged, entry.value),
+    };
+    final result = List<AudioExtension>.unmodifiable(
+      merged.map((item) {
+        // Fresh catalogs describe their own member order. Other groups keep
+        // their member references, reconnecting edited native endpoints only.
+        if (item.protocol != AudioExtensionProtocol.wiochordLossless ||
+            _installedAudioEndpoint(incoming, item) != null) {
+          return item;
+        }
+        return item.copyWith(
+          memberUris: List.unmodifiable({
+            for (final member in item.memberUris)
+              if (migratedEndpoints[member] case final migrated?
+                  when _isNativeAudioExtension(migrated))
+                migrated.manifestUri
+              else
+                member,
+          }),
+        );
+      }),
+    );
+
+    AudioSourcePreference migratedPreference(AudioSourcePreference preference) {
+      final endpoint = migratedEndpoints[preference.preferredExtensionUri];
+      return endpoint == null
+          ? preference
+          : AudioSourcePreference.audioExtension(endpoint.manifestUri);
+    }
+
+    final next = current.copyWith(
+      audioExtensions: result,
+      wifiAudioSourcePreference: migratedPreference(
+        current.wifiAudioSourcePreference,
+      ),
+      mobileAudioSourcePreference: migratedPreference(
+        current.mobileAudioSourcePreference,
+      ),
+      downloadAudioSourcePreference: migratedPreference(
+        current.downloadAudioSourcePreference,
+      ),
+    );
+    state = AsyncData(next);
+    await _persistAudioSourceSetting((prefs) async {
+      await prefs.setStringList(_audioExtensionsKey, [
+        for (final extension in result) jsonEncode(extension.toJson()),
+      ]);
+      for (final (before, after, key) in [
+        (
+          current.wifiAudioSourcePreference,
+          next.wifiAudioSourcePreference,
+          _wifiAudioSourcePreferenceKey,
+        ),
+        (
+          current.mobileAudioSourcePreference,
+          next.mobileAudioSourcePreference,
+          _mobileAudioSourcePreferenceKey,
+        ),
+        (
+          current.downloadAudioSourcePreference,
+          next.downloadAudioSourcePreference,
+          _downloadAudioSourcePreferenceKey,
+        ),
+      ]) {
+        if (after.code case final code? when before != after) {
+          await prefs.setString(key, code);
+        }
+      }
     });
   }
 

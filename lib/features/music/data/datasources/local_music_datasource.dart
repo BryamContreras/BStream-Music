@@ -11,6 +11,10 @@ class LocalMusicDataSource {
     return _databaseService.getLocalTracks();
   }
 
+  Future<List<LocalTrack>> getYouTubeDownloadCandidates(String videoId) {
+    return _databaseService.getYouTubeDownloadCandidates(videoId);
+  }
+
   Future<void> saveLocalTrack(LocalTrack track) {
     return _databaseService.saveLocalTrack(track);
   }

@@ -343,32 +343,19 @@ class AudioExtensionResolver {
         (extension) => !preferredUris.contains(extension.manifestUri),
       ),
     ];
-    for (var index = 0; index < ordered.length; index++) {
-      final extension = ordered[index];
-      if (!stillSelected()) return null;
-      if (totalElapsed.elapsed >= totalTimeout) break;
-      if (group != null &&
-          best != null &&
-          !preferredUris.contains(extension.manifestUri)) {
-        break;
-      }
-      // A slow preferred source must leave time for the next source.
+    Future<AudioStreamResolution?> resolveSource(
+      AudioExtension extension,
+      Duration sourceBudget,
+      bool Function() batchCurrent,
+    ) async {
       final elapsed = Stopwatch()..start();
-      final remainingSources = ordered.length - index;
-      final remainingTotal = totalTimeout - totalElapsed.elapsed;
-      final sourceBudget = _limitTimeout(
-        lookupTimeout,
-        remainingSources > 1
-            ? Duration(
-                microseconds: remainingTotal.inMicroseconds ~/ remainingSources,
-              )
-            : remainingTotal,
-      );
       Duration timeRemaining() => _limitTimeout(
         sourceBudget - elapsed.elapsed,
         totalTimeout - totalElapsed.elapsed,
       );
-      bool current() => stillSelected() && timeRemaining() > Duration.zero;
+      bool selected() => stillSelected() && batchCurrent();
+      bool current() => selected() && timeRemaining() > Duration.zero;
+      if (!current()) return null;
       try {
         _Manifest? manifest;
         if (extension.protocol == AudioExtensionProtocol.bitChord) {
@@ -378,7 +365,7 @@ class AudioExtensionResolver {
           if (!current() ||
               manifest.extension.id != extension.id ||
               (forDownload && !manifest.extension.allowDownloads)) {
-            continue;
+            return null;
           }
         }
 
@@ -441,8 +428,7 @@ class AudioExtensionResolver {
         } else {
           resolution = null;
         }
-        if (!stillSelected()) return null;
-        if (resolution == null) continue;
+        if (!selected() || resolution == null) return null;
         if (track.id.isNotEmpty && (!allowCached || verified == null)) {
           _verifiedStreams.remove(key);
           _verifiedStreams[key] = (
@@ -453,18 +439,101 @@ class AudioExtensionResolver {
             _verifiedStreams.remove(_verifiedStreams.keys.first);
           }
         }
-        if (_betterFlac(resolution, best)) {
-          best = resolution;
-        }
-        if (extension.manifestUri == preferredManifestUri ||
-            _maximumFlacQuality(resolution)) {
-          best = resolution;
-          break;
-        }
+        return resolution;
       } on Exception {
         // An optional source can miss, time out or become unavailable while
         // the already-selected stream continues playing.
+        return null;
       }
+    }
+
+    bool canCompareTogether(AudioExtension first, AudioExtension second) {
+      const nativeProtocols = {
+        AudioExtensionProtocol.monochrome,
+        AudioExtensionProtocol.pencariMusic,
+        AudioExtensionProtocol.internetArchive,
+      };
+      return !forDownload &&
+          (preferredManifestUri == null || group != null) &&
+          nativeProtocols.contains(first.protocol) &&
+          nativeProtocols.contains(second.protocol) &&
+          first.manifestUri.origin != second.manifestUri.origin &&
+          (group == null ||
+              preferredUris.contains(first.manifestUri) ==
+                  preferredUris.contains(second.manifestUri));
+    }
+
+    // Try the first preferred/automatic source without speculative traffic.
+    // If it is not the maximum supported FLAC, overlap at most two remaining
+    // native catalog lookups on different origins. Each verifies only a
+    // bounded prefix; explicit preferences and bulk download scans stay serial.
+    for (var index = 0; index < ordered.length;) {
+      final extension = ordered[index];
+      if (!stillSelected()) return null;
+      if (totalElapsed.elapsed >= totalTimeout) break;
+      if (group != null &&
+          best != null &&
+          !preferredUris.contains(extension.manifestUri)) {
+        break;
+      }
+      final count =
+          index > 0 &&
+              index + 1 < ordered.length &&
+              canCompareTogether(extension, ordered[index + 1])
+          ? 2
+          : 1;
+      final remaining = totalTimeout - totalElapsed.elapsed;
+      final remainingSources = ordered.length - index;
+      // A pair shares the wall-clock budget of its two positions, rather
+      // than taking time reserved for subsequent sources.
+      final budget = _limitTimeout(
+        lookupTimeout,
+        Duration(
+          microseconds: remaining.inMicroseconds * count ~/ remainingSources,
+        ),
+      );
+      var batchActive = true;
+      // Capture unexpected errors eagerly while the other member is running.
+      // Results are consumed in original preference order for equal quality.
+      Future<
+        ({AudioStreamResolution? resolution, Object? error, StackTrace? stack})
+      >
+      lookup(AudioExtension source) async {
+        try {
+          return (
+            resolution: await resolveSource(source, budget, () => batchActive),
+            error: null,
+            stack: null,
+          );
+        } catch (error, stack) {
+          return (resolution: null, error: error, stack: stack);
+        }
+      }
+
+      final pending = [
+        for (final source in ordered.skip(index).take(count)) lookup(source),
+      ];
+      try {
+        for (var offset = 0; offset < count; offset++) {
+          final result = await pending[offset];
+          if (!stillSelected()) return null;
+          if (result.error != null) {
+            Error.throwWithStackTrace(result.error!, result.stack!);
+          }
+          final resolution = result.resolution;
+          if (resolution == null) continue;
+          if (_betterFlac(resolution, best)) best = resolution;
+          if (ordered[index + offset].manifestUri == preferredManifestUri ||
+              _maximumFlacQuality(resolution)) {
+            return resolution;
+          }
+        }
+      } finally {
+        // A pending peer cannot issue new requests or write the verification
+        // cache after this batch yields a decisive result or becomes stale.
+        batchActive = false;
+      }
+      index += count;
     }
     if (!stillSelected()) return null;
     return best;

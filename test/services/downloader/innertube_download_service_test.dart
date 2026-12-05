@@ -21,6 +21,114 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'verified FLAC skips the unused YouTube media and metadata requests',
+    () async {
+      const track = TrackInfo(
+        id: 'dQw4w9WgXcQ',
+        title: 'Song',
+        artist: 'Artist',
+        url: 'dQw4w9WgXcQ',
+      );
+      var lookups = 0;
+      final transfer = _UpgradeRecordingTransfer();
+      final fixture = await _upgradeFixture(
+        transfer,
+        (url, metadata, baseline, current) async =>
+            throw StateError('Should not resolve a baseline'),
+        lossless: (url, metadata, current) async {
+          expect(metadata, same(track));
+          expect(current(), isTrue);
+          lookups++;
+          return _flacUpgrade;
+        },
+      );
+      final result = await fixture.downloader.downloadAudio(
+        track.url,
+        DownloadOptions(
+          outputDirectory: fixture.directory.path,
+          fileName: 'Song',
+          track: track,
+        ),
+      );
+      expect(result.audioFormat?.bitDepth, 16);
+      expect(transfer.requests, [_flacUpgrade.streamUrl]);
+      expect(fixture.transport.postCalls, 0);
+      expect(fixture.catalog.songLookups, 0);
+      expect(lookups, 1);
+    },
+  );
+
+  test(
+    'missing early FLAC resolves baseline and JioSaavn exactly once',
+    () async {
+      final transfer = _UpgradeRecordingTransfer();
+      var losslessLookups = 0;
+      var lossyLookups = 0;
+      final fixture = await _upgradeFixture(
+        transfer,
+        (url, metadata, baseline, current) async =>
+            throw StateError('Unexpected repeated external lookup'),
+        postLossless: (url, metadata, baseline, current) async {
+          expect(baseline.bitrate, 129000);
+          lossyLookups++;
+          return _upgrade();
+        },
+        lossless: (url, metadata, current) async {
+          losslessLookups++;
+          return null;
+        },
+      );
+      final result = await fixture.downloader.downloadAudio(
+        'dQw4w9WgXcQ',
+        DownloadOptions(
+          outputDirectory: fixture.directory.path,
+          fileName: 'Song',
+        ),
+      );
+      expect(result.audioFormat?.bitrate, 320000);
+      expect(fixture.transport.postCalls, greaterThan(0));
+      expect(losslessLookups, 1);
+      expect(lossyLookups, 1);
+      expect(transfer.requests, ['https://jio.example/audio_320.mp4']);
+    },
+  );
+
+  test(
+    'early FLAC refreshes the same recording without requesting YouTube',
+    () async {
+      final transfer = _UpgradeRecordingTransfer()..expireFirstFlac = true;
+      var refreshes = 0;
+      final fixture = await _upgradeFixture(
+        transfer,
+        (url, metadata, baseline, current) async =>
+            throw StateError('Should not resolve a baseline'),
+        lossless: (url, metadata, current) async => _flacUpgrade,
+        refreshLossless: (url, metadata, current) async {
+          refreshes++;
+          return _flacSource(
+            url: 'https://addon.example/song.flac?fresh=1',
+            formatId: _flacUpgrade.formatId!,
+          );
+        },
+      );
+      final result = await fixture.downloader.downloadAudio(
+        'dQw4w9WgXcQ',
+        DownloadOptions(
+          outputDirectory: fixture.directory.path,
+          fileName: 'Song',
+        ),
+      );
+      expect(result.audioFormat?.bitDepth, 16);
+      expect(transfer.requests, [
+        _flacUpgrade.streamUrl,
+        'https://addon.example/song.flac?fresh=1',
+      ]);
+      expect(refreshes, 1);
+      expect(fixture.transport.postCalls, 0);
+    },
+  );
+
+  test(
     'downloads the verified upgrade and reuses supplied catalog metadata',
     () async {
       final transfer = _UpgradeRecordingTransfer();
@@ -880,18 +988,27 @@ final _flacFailure = isA<DownloaderException>().having(
 );
 
 Future<
-  ({InnerTubeDownloadService downloader, Directory directory, _Catalog catalog})
+  ({
+    InnerTubeDownloadService downloader,
+    Directory directory,
+    _Catalog catalog,
+    _PlayerTransport transport,
+  })
 >
 _upgradeFixture(
   _UpgradeRecordingTransfer transfer,
   DownloadAudioUpgrade callback, {
   DownloadAudioUpgrade? refresh,
+  DownloadLosslessLookup? lossless,
+  DownloadLosslessLookup? refreshLossless,
+  DownloadAudioUpgrade? postLossless,
 }) async {
   final directory = await Directory.systemTemp.createTemp(
     'bstream-provider-download-',
   );
+  final transport = _PlayerTransport('https://yt.example/audio.m4a');
   final playback = InnerTubePlaybackService(
-    transport: _PlayerTransport('https://yt.example/audio.m4a'),
+    transport: transport,
     validator: _AlwaysValidStream(),
     router: InnerTubeClientRouter(
       profiles: const [InnerTubeClientRegistry.androidSdkless],
@@ -905,13 +1022,21 @@ _upgradeFixture(
     transfer: transfer,
     audioUpgrade: callback,
     refreshAudioUpgrade: refresh,
+    losslessLookup: lossless,
+    refreshLosslessLookup: refreshLossless,
+    postLosslessAudioUpgrade: postLossless,
   );
   addTearDown(() async {
     await downloader.dispose();
     await playback.dispose();
     await directory.delete(recursive: true);
   });
-  return (downloader: downloader, directory: directory, catalog: catalog);
+  return (
+    downloader: downloader,
+    directory: directory,
+    catalog: catalog,
+    transport: transport,
+  );
 }
 
 class _UpgradeRecordingTransfer extends HttpAudioTransfer {
