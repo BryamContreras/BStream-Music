@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
-import 'core/animation/adaptive_frame_rate_binding.dart';
 import 'core/constants/app_constants.dart';
 import 'core/platform/app_platform.dart';
 import 'core/startup/app_startup_coordinator.dart';
@@ -19,7 +18,6 @@ import 'services/player/artwork_video_rendering.dart';
 import 'services/media_session/audio_service_desktop_media_session.dart';
 
 void main() {
-  BStreamFrameRateBinding();
   launchBStreamMusicApp();
 }
 

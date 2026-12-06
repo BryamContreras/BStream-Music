@@ -1,16 +1,14 @@
 // Run only as a debug QA target on a device, e.g.
 // flutter run --debug -d emulator-5554 -t tool/adaptive_frame_rate_probe.dart
-// This uses the production binding. IntegrationTestWidgetsFlutterBinding's
-// live pump schedules frames directly and cannot measure this scheduler cap.
+// Use the native Flutter binding, as the production app does. The live test
+// binding pumps frames directly and is unsuitable for measuring native vsync.
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:bstream_music/core/animation/adaptive_frame_rate_binding.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 void main() {
-  BStreamFrameRateBinding();
   runApp(
     const Directionality(textDirection: TextDirection.ltr, child: _Probe()),
   );
@@ -91,12 +89,17 @@ class _ProbeState extends State<_Probe> with SingleTickerProviderStateMixin {
         ? (_timestamps.length - 1) * 1000000 / duration
         : null;
     final orderedIntervals = List<int>.of(intervals)..sort();
+    final validRates = _displayRates
+        .where((rate) => rate.isFinite && rate > 0)
+        .toList();
+    final minimumRate = validRates.isEmpty
+        ? null
+        : validRates.reduce((a, b) => a < b ? a : b);
+    final maximumRate = validRates.isEmpty
+        ? null
+        : validRates.reduce((a, b) => a > b ? a : b);
     final result = {
       'displayHz': _displayRates.toList(),
-      'stableDivisor': {
-        for (final rate in _displayRates)
-          '$rate': AdaptiveFrameRatePolicy.vsyncStride(rate),
-      },
       'actualFrameCount': _timestamps.length,
       'actualFps': fps,
       'intervalMedianUs': orderedIntervals.isEmpty
@@ -110,7 +113,15 @@ class _ProbeState extends State<_Probe> with SingleTickerProviderStateMixin {
           : intervals.reduce((a, b) => a > b ? a : b),
       'idleFramesInOneSecond': _idleFrames,
       'exercisedAbove90Hz': _displayRates.any((rate) => rate > 90.05),
-      'passed': fps != null && fps <= 90.5 && _idleFrames <= 1,
+      // Allow debug rendering overhead and adaptive display modes without
+      // accepting the former half-rate cadence on a fixed 120 Hz display.
+      'passed':
+          fps != null &&
+          minimumRate != null &&
+          maximumRate != null &&
+          fps >= minimumRate * 0.8 &&
+          fps <= maximumRate * 1.05 &&
+          _idleFrames <= 1,
     };
     debugPrint('BSTREAM_ADAPTIVE_FPS_RESULT: ${jsonEncode(result)}');
   }

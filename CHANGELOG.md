@@ -28,6 +28,16 @@
 - Update existing downloaded files from their saved library metadata through
   the downloaded-songs menu, without new network requests.
 
+## 1.3.1+141 — 2026-12-05
+
+### Fixed
+
+- Restore native adaptive UI frame scheduling, without the 90 FPS ceiling
+  or Android refresh-rate vote that reduced fluidity on 120 Hz displays.
+  Keep the existing decorative animation limits, automatic graphics-backend
+  selection, and custom release engine unchanged.
+- Use Android versionCode 4141 for in-place updates.
+
 ## 1.3.1+140 — 2026-12-05
 
 ### Improved

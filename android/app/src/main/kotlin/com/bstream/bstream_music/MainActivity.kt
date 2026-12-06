@@ -16,10 +16,6 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import com.ryanheise.audioservice.AudioServiceActivity
-import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.android.FlutterSurfaceView
-import io.flutter.embedding.android.FlutterTextureView
-import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -71,7 +67,6 @@ class MainActivity : AudioServiceActivity(), BStreamHomeWidgetEnginePlugin.Actio
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 36) requestAdaptiveFlutterFrameRate()
         // This app never stores or autofills account passwords.  Disable the
         // Android Autofill save prompt for the whole activity, including the
         // embedded Google sign-in WebView.  Session cookies are captured only
@@ -84,29 +79,6 @@ class MainActivity : AudioServiceActivity(), BStreamHomeWidgetEnginePlugin.Actio
             !handleHomeWidgetActionIntent(intent) && !handleExternalAudioIntent(intent)) {
             handleAppActivationIntent(intent)
             requestNotificationPermissionIfNeeded()
-        }
-    }
-
-    @android.annotation.TargetApi(36)
-    private fun requestAdaptiveFlutterFrameRate() {
-        val flutterView = findViewById<FlutterView>(FlutterActivity.FLUTTER_VIEW_ID) ?: return
-        flutterView.post {
-            if (isDestroyed || isFinishing) return@post
-            // This is a redraw-time vote, not a forced DisplayMode or a global
-            // refresh setting. Only use it where the platform reports ARR.
-            // The Dart scheduler independently enforces the rendering cap.
-            runCatching {
-                if (flutterView.display?.hasArrSupport() != true) return@runCatching
-                flutterView.requestedFrameRate = 90f
-                for (index in 0 until flutterView.childCount) {
-                    val child = flutterView.getChildAt(index)
-                    if (child is FlutterSurfaceView || child is FlutterTextureView) {
-                        child.requestedFrameRate = 90f
-                    }
-                }
-            }.onFailure {
-                Log.d("BStreamFrameRate", "Optional ARR vote unavailable", it)
-            }
         }
     }
 
