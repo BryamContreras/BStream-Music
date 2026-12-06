@@ -139,7 +139,7 @@ void main() {
         project,
         contains('NowPlayingWidget.appex in Embed Foundation Extensions'),
       );
-      expect(project, contains('com.pedrowongjp.pmusic.NowPlayingWidget'));
+      expect(project, contains('com.bstream.bstreamMusic.NowPlayingWidget'));
       for (final path in <String>[
         'ios/Runner/DebugProfile.entitlements',
         'ios/Runner/Release.entitlements',
